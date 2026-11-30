@@ -205,6 +205,97 @@ def record_taken_player(cur, event):
     )
 
 
+def record_taken_geography(cur, event):
+    """Record live zone/region/country history for registered takers."""
+    if event.get("type") != "takeover":
+        return
+
+    zone = event["zone"]
+    current_owner = zone.get("currentOwner") or event.get("currentOwner")
+    if not current_owner:
+        return
+
+    cur.execute(
+        "SELECT id FROM users WHERE turf_user_id = %s",
+        (current_owner["id"],),
+    )
+    user = cur.fetchone()
+    if not user:
+        return
+
+    user_id = user[0]
+    zone_id = zone["id"]
+    event_time = event["time"]
+    region = zone.get("region") or {}
+    region_id = region.get("id")
+    region_name = region.get("name")
+    country = region.get("country")
+
+    cur.execute(
+        """
+        INSERT INTO user_taken_zones (
+            user_id, zone_id, first_taken_at, last_taken_at,
+            observed_take_count, source
+        )
+        VALUES (%s, %s, %s, %s, 1, 'observed')
+        ON CONFLICT (user_id, zone_id)
+        DO UPDATE SET
+            first_taken_at = COALESCE(
+                user_taken_zones.first_taken_at,
+                EXCLUDED.first_taken_at
+            ),
+            last_taken_at = EXCLUDED.last_taken_at,
+            observed_take_count = user_taken_zones.observed_take_count + 1,
+            source = CASE
+                WHEN user_taken_zones.source = 'manual' THEN 'manual'
+                WHEN user_taken_zones.source = 'imported' THEN 'imported'
+                ELSE 'observed'
+            END
+        """,
+        (user_id, zone_id, event_time, event_time),
+    )
+
+    if region_id is not None:
+        cur.execute(
+            """
+            INSERT INTO user_taken_regions (
+                user_id, region_id, region_name, first_taken_at,
+                last_taken_at, observed_take_count, source
+            )
+            VALUES (%s, %s, %s, %s, %s, 1, 'observed')
+            ON CONFLICT (user_id, region_id)
+            DO UPDATE SET
+                region_name = COALESCE(EXCLUDED.region_name, user_taken_regions.region_name),
+                first_taken_at = COALESCE(
+                    user_taken_regions.first_taken_at,
+                    EXCLUDED.first_taken_at
+                ),
+                last_taken_at = EXCLUDED.last_taken_at,
+                observed_take_count = user_taken_regions.observed_take_count + 1
+            """,
+            (user_id, region_id, region_name, event_time, event_time),
+        )
+
+    if country:
+        cur.execute(
+            """
+            INSERT INTO user_taken_countries (
+                user_id, country, first_taken_at, last_taken_at,
+                observed_take_count, source
+            )
+            VALUES (%s, %s, %s, %s, 1, 'observed')
+            ON CONFLICT (user_id, country)
+            DO UPDATE SET
+                first_taken_at = COALESCE(
+                    user_taken_countries.first_taken_at,
+                    EXCLUDED.first_taken_at
+                ),
+                last_taken_at = EXCLUDED.last_taken_at,
+                observed_take_count = user_taken_countries.observed_take_count + 1
+            """,
+            (user_id, country, event_time, event_time),
+        )
+
 def get_last_feed_time(cur):
     cur.execute(
         """
@@ -291,6 +382,7 @@ def main():
                 if event_type == "takeover":
                     takeover_events += 1
                     record_taken_player(cur, event)
+                    record_taken_geography(cur, event)
                 else:
                     zone_events += 1
 

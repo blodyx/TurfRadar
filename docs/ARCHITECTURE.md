@@ -1,12 +1,10 @@
 # TurfRadar Architecture
 
-Last updated: 2026-11-26
+Last updated: 2026-11-30
 
 ## Purpose
 
-TurfRadar is a proximity and notification engine for Turf. It maintains a local model of the Turf world, tracks registered users, performs spatial searches with PostGIS, records observed opponent history and surfaces nearby opportunities through a mobile-first PWA.
-
-V1 optimizes for correctness, simple operation and useful notifications rather than routing or advanced statistics.
+TurfRadar is a proximity, history and notification engine for Turf. PostgreSQL/PostGIS maintains a local Turf world model, background workers update state, FastAPI exposes authenticated user functionality, and the PWA presents nearby opportunities and Web Push alerts.
 
 ## High-level architecture
 
@@ -31,240 +29,104 @@ PostgreSQL 17 + PostGIS 3.5
 FastAPI :8000
   |-- auth/onboarding
   |-- radar/settings
-  `-- Web Push subscription
+  |-- Web Push subscription
+  |-- Turfa player-history import
+  |-- untaken-zone import
+  `-- admin status
           |
           v
 Caddy / HTTPS / farstad.se
           |
           v
 Browser / installed PWA
-          |
-          |-- Resend magic-link e-mail
-          `-- Web Push
+  |-- Resend magic-link e-mail
+  `-- Web Push
 ```
 
-## Authentication architecture
+## Backend module direction
 
-### Turf identity
+`api.py` is still the main application module, but functional areas are being extracted when there is a concrete reason. Current examples:
 
-Turf's numeric user ID is the stable external identity. Registration begins with the e-mail address already associated with the Turf account.
+- `admin.py`: admin authorization/status aggregation.
+- `turfa_import.py`: Turfer-vs-Turfer history import.
+- `untaken_import.py`: untaken-zone preview/import.
 
-TurfRadar submits:
+Do not perform a broad refactor only for cleanliness while beta is live. Radar/Auto is a natural later extraction when that area is actively changed.
 
-```json
-[{"email":"user@example.com"}]
-```
+## Authentication
 
-to `POST /v6/users`. A successful lookup returns the Turf profile including `id` and `name`. An unknown address returns `[]`.
+Turf numeric user ID is the stable external identity. Registration begins with the e-mail already associated with Turf. TurfRadar looks it up through `POST /v6/users`, sends a Resend magic link, and uses a client challenge/claim flow so an installed iOS PWA does not depend on sharing cookie storage with Safari.
 
-TurfRadar does not need Turf to reveal a user's e-mail by ID. The e-mail is supplied by the registering user and is verified by delivery of the magic link to that same address.
-
-### Magic-link verification
-
-`POST /api/register`:
-
-- validates the Turf account using the submitted e-mail;
-- upserts the local TurfRadar user;
-- creates/updates `user_auth`;
-- creates a cryptographically random verification token;
-- stores only its SHA-256 hash in `auth_tokens`;
-- stores only the SHA-256 hash of the client login challenge in `auth_challenges`;
-- sends the raw verification token only inside the Resend magic link.
-
-Verification tokens expire after 15 minutes and are single-use.
-
-### Why challenge/claim exists
-
-Safari and an installed iOS Home Screen PWA must not be assumed to share cookie storage. A magic link may therefore be verified in Safari while the TurfRadar PWA remains unauthenticated.
-
-TurfRadar solves this with a client-owned login challenge:
-
-```text
-PWA generates challenge
-       |
-       v
-POST /api/register
-       |
-       +--> magic link --> Safari --> /api/auth/verify
-       |                          marks challenge verified
-       |
-       `--> PWA polls /api/auth/claim with original challenge
-                                  |
-                                  v
-                         session cookie set in PWA
-```
-
-The raw challenge lives only in the originating client's local storage and request payloads. PostgreSQL stores only its hash.
-
-### Sessions
-
-A successful challenge claim creates a cryptographically random session token.
-
-- Browser receives raw token in cookie `turfradar_session`.
-- Cookie attributes: `HttpOnly`, `Secure`, `SameSite=Lax`, path `/turfradar`.
-- PostgreSQL stores only SHA-256 of the token in `user_sessions.session_hash`.
-- Current session lifetime: 30 days.
-- `last_seen_at` is updated when the session is used.
-- Logout deletes the server session and the browser cookie.
-
-`get_current_user()` is the common backend identity boundary. Protected user endpoints derive the local user from the valid session and require a verified e-mail.
-
-## Authentication tables
-
-### `user_auth`
-
-Permanent link between `users.id` and the verified registration e-mail.
-
-Key fields:
-
-- `user_id`
-- `email`
-- `email_verified_at`
-- timestamps
-
-### `auth_tokens`
-
-Short-lived, hashed, one-time magic-link tokens.
-
-Key fields:
-
-- `user_id`
-- `token_hash`
-- `expires_at`
-- `used_at`
-
-### `user_sessions`
-
-Authenticated browser/PWA sessions.
-
-Key fields:
-
-- `user_id`
-- `session_hash`
-- `expires_at`
-- `created_at`
-- `last_seen_at`
-
-### `auth_challenges`
-
-Temporary bridge between the PWA that initiated login and the browser that opened the magic link.
-
-Key fields:
-
-- `user_id`
-- `challenge_hash`
-- `verified_at`
-- `claimed_at`
-- `expires_at`
+Raw verification tokens, login challenges and session tokens are not stored. SHA-256 hashes are stored instead. Sessions currently live 30 days. `get_current_user()` is the common backend identity boundary.
 
 ## User-scoped API rule
 
-The central user endpoints must not accept a Turf ID as an authorization mechanism.
+Protected user flows derive identity from the session. A caller-supplied Turf ID must not be used as authorization for radar, settings, history import or push ownership.
 
-The following flows are session-scoped:
+## History architecture
 
-- radar result;
-- radius and radar-enabled settings;
-- push-subscription registration.
+### Player history
 
-This prevents one authenticated user from selecting another user's data merely by changing a query parameter.
+- `turfa_taken_players`: imported historical taken-player data.
+- `user_taken_players`: players observed by TurfRadar going forward.
 
-## Workers and multi-user behavior
+### Geographic history
 
-### `location-worker`
+Migration `018_track_taken_geography.sql` introduced tracking for:
 
-Polls `/v6/users/location` every 30 seconds. Every registered TurfRadar user found in the feed gets their latest latitude, longitude, PostGIS point and observation timestamp updated. Absence from the feed preserves the last-known position.
+- `user_taken_zones`
+- `user_taken_regions`
+- `user_taken_countries`
 
-### `takeover-worker`
+The goal is both prospective observation and historical backfill/import.
 
-Polls the takeover feed every 60 seconds with a two-minute overlap. It upserts zone ownership and records observed opponent history for registered users in `user_taken_players`.
+### Untaken-zone derivation
 
-History collection is independent of `radar_enabled`.
+Turfa can provide all untaken zones for a region. When the regional zone set is complete:
 
-### `round-worker`
+`taken zones = all TurfRadar zones in region - submitted untaken zones`
 
-Polls round metadata every 600 seconds. On a real round transition it clears current-owner state, resets the takeover checkpoint to the new round start and lets the live feed rebuild ownership from a known baseline.
+Safety rules:
 
-### `radar-worker`
+1. Match exact `name` inside the selected `region_id`.
+2. If no exact name match, try the existing PostGIS point match within 8 metres.
+3. Unresolved points block the import.
+4. `canImport` requires `matched == submitted`.
 
-Runs every 30 seconds for users where `radar_enabled = TRUE`. PostGIS performs radius filtering and distance calculation. Current unikaturfare filtering LEFT JOINs zone owners against `user_taken_players`.
+This prevents a failed match from being interpreted as a taken zone.
+
+## Admin architecture
+
+Admin logic is now in `backend/app/admin.py`. `/api/admin/status` aggregates one-to-many datasets separately before joining them to users. This avoids row multiplication between player history, push subscriptions, zones, regions and countries.
+
+Admin exposes per-user counts for imported players, taken zones, taken regions, taken countries and push subscriptions.
+
+## Radar and Auto
+
+The fixed-radius radar uses PostGIS `ST_DWithin` and `ST_Distance`. Auto is an active experimental mode that uses recent positions to estimate movement and emphasize an area ahead of the user. It has been road-tested but still needs better diagnostics and tuning.
+
+## Web Push
+
+Push subscription ownership is session-scoped. The service worker handles push events and notification clicks. Delivery has been verified on an installed iPhone PWA while TurfRadar is closed.
+
+Notification design principle: aggregate useful findings rather than send one alert for every zone/event.
+
+## Poll/sync intervals
+
+Current documented baseline:
+
+- Takeover feed: 60 s with 2 min overlap.
+- User location: 30 s.
+- Radar scan: 30 s.
+- Round check: 600 s.
+- Dashboard auto-refresh: 30 s when enabled.
+- Login challenge polling: 3 s.
 
 ## Database design principles
 
 - Turf zone IDs remain `zones.id`.
-- Turf user IDs remain stable external identity in `users.turf_user_id`.
-- Local `users.id` is used as the application FK for auth, sessions, history and push subscriptions.
-- Geographic data uses `GEOGRAPHY(POINT, 4326)`.
-- `ST_DWithin` performs radius filtering.
-- `ST_Distance` returns distance in metres.
-- Medal occurrences are preserved rather than deduplicated.
-- `radar_enabled` controls active radar/notification behavior only.
-- NULL current owner from the mid-round bootstrap is not guaranteed neutral until a known round reset establishes the baseline.
-
-## Frontend architecture
-
-`frontend/` is source of truth. `deploy.sh` copies it to `/var/www/turfradar/`.
-
-Current separation:
-
-- `index.html`: semantic markup.
-- `styles.css`: presentation.
-- `app.js`: client state, auth/challenge polling, radar, settings, push and refresh.
-- `manifest.webmanifest`: install metadata.
-- `service-worker.js`: lifecycle, Web Push and notification-click behavior.
-
-Authentication client state:
-
-- session identity is server-side/cookie based;
-- pending PWA login challenge is stored temporarily in `localStorage`;
-- dashboard auto-refresh preference is browser-local;
-- settings-panel visibility is browser-local.
-
-The service worker does not currently implement an application Cache API/offline cache strategy.
-
-## Web Push
-
-Flow:
-
-```text
-PWA
- -> notification permission
- -> GET public VAPID key
- -> PushManager.subscribe()
- -> POST /api/push/subscribe
- -> session identifies owning TurfRadar user
- -> PostgreSQL push_subscriptions
-
-server
- -> pywebpush + VAPID private key
- -> push endpoint
- -> service worker push event
- -> native notification
-```
-
-Push delivery has been verified on an installed iPhone PWA while TurfRadar is closed.
-
-## Poll/sync intervals
-
-- Takeover feed: 60 s.
-- Takeover safety overlap: 2 min.
-- User location: 30 s.
-- Radar scan: 30 s.
-- Round check: 600 s.
-- Optional dashboard auto-refresh: 30 s.
-- Auth challenge claim polling during login: 3 s.
-- `/zones/all`: manual/not currently scheduled and must respect its upstream rate limit.
-
-## Future layers
-
-### V1
-
-Reliable multi-user radius radar, verified onboarding, useful aggregated opportunity notifications, notification cooldown/history, and backup/restore discipline.
-
-### V2
-
-Use successive positions to infer movement direction/speed and emphasize opportunities ahead of the player.
-
-### V3
-
-Destination/routing corridor and estimated detour time, potentially using an OpenStreetMap routing engine such as OSRM or Valhalla.
+- Turf user IDs remain `users.turf_user_id`.
+- Local `users.id` is the application FK.
+- Geography uses `GEOGRAPHY(POINT, 4326)`.
+- `radar_enabled` controls active radar/notifications, not history collection.
+- Imported, manual and observed history should remain distinguishable by source where supported.

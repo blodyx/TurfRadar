@@ -60,6 +60,24 @@ def main():
                     """
                     UPDATE users
                     SET
+                        previous_latitude = CASE
+                            WHEN latitude IS NOT NULL
+                             AND longitude IS NOT NULL
+                             AND (latitude IS DISTINCT FROM %s OR longitude IS DISTINCT FROM %s)
+                            THEN latitude ELSE previous_latitude END,
+                        previous_longitude = CASE
+                            WHEN latitude IS NOT NULL
+                             AND longitude IS NOT NULL
+                             AND (latitude IS DISTINCT FROM %s OR longitude IS DISTINCT FROM %s)
+                            THEN longitude ELSE previous_longitude END,
+                        previous_location = CASE
+                            WHEN location IS NOT NULL
+                             AND (latitude IS DISTINCT FROM %s OR longitude IS DISTINCT FROM %s)
+                            THEN location ELSE previous_location END,
+                        previous_position_updated_at = CASE
+                            WHEN position_updated_at IS NOT NULL
+                             AND (latitude IS DISTINCT FROM %s OR longitude IS DISTINCT FROM %s)
+                            THEN position_updated_at ELSE previous_position_updated_at END,
                         latitude = %s,
                         longitude = %s,
                         location = ST_SetSRID(
@@ -71,6 +89,10 @@ def main():
                     WHERE turf_user_id = %s
                     """,
                     (
+                        latitude, longitude,
+                        latitude, longitude,
+                        latitude, longitude,
+                        latitude, longitude,
                         latitude,
                         longitude,
                         longitude,

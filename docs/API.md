@@ -1,255 +1,84 @@
 # TurfRadar API Reference
 
-Last updated: 2026-11-26
-
-This document records API behavior used or verified while building TurfRadar.
+Last updated: 2026-11-30
 
 ## Turf API v6 dependencies
 
 Base URL: `https://api.turfgame.com/v6`
 
-Production logic uses Turf API v6.
+Verified dependencies include:
 
-### `GET /v6/zones/all`
-
-Full Turf zone bootstrap. Use compressed transfer. Stable Turf zone IDs are used as `zones.id`. The endpoint is rate-limited and should not be repeatedly fetched during development.
-
-### `GET /v6/feeds/takeover`
-
-Optional `afterDate` query. TurfRadar uses the latest processed timestamp minus two minutes for deliberate overlap. Zone state is upserted by stable Turf zone ID.
-
-### `GET /v6/rounds`
-
-Used to identify the active round and detect real round transitions.
-
-### `POST /v6/users`
-
-Supported/verified lookup forms include Turf ID and e-mail.
-
-ID example:
-
-```json
-[{"id":28449}]
-```
-
-E-mail example used by onboarding:
-
-```json
-[{"email":"user@example.com"}]
-```
-
-A valid e-mail lookup returns the normal Turf user profile including numeric `id` and `name`. An unknown e-mail returned `[]` during verification on 2026-11-26.
-
-Querying by Turf ID did not return an e-mail address during testing.
-
-### `GET /v6/users/location`
-
-Returns currently visible Turf users with ID/name/latitude/longitude. TurfRadar records observation time locally and retains last-known position when a registered user is absent from the current feed.
+- `GET /v6/zones/all` - full zone bootstrap.
+- `GET /v6/feeds/takeover` - incremental ownership/takeover feed.
+- `GET /v6/rounds` - round transition detection.
+- `POST /v6/users` - lookup by Turf ID or registration e-mail.
+- `GET /v6/users/location` - visible user positions.
 
 ## TurfRadar HTTP API
 
 Public prefix: `https://farstad.se/turfradar/api`
 
-Protected user endpoints use the `turfradar_session` cookie. The authenticated user must not be selected with a Turf ID query parameter.
+Protected user endpoints use the `turfradar_session` cookie.
 
-### Health
+### Authentication
 
-`GET /api/health`
+- `POST /api/register`
+- `GET /api/auth/verify?token=...`
+- `POST /api/auth/claim`
+- `GET /api/auth/me`
+- `POST /api/auth/logout`
 
-```json
-{
-  "status": "ok",
-  "service": "TurfRadar"
-}
-```
+Magic-link verification and challenge claim are single-use. Verification/challenge lifetime is 15 minutes; sessions currently live 30 days.
 
-### Register / start login
+### Radar/settings
 
-`POST /api/register`
+- `GET /api/radar`
+- `PATCH /api/settings`
 
-Request:
+The authenticated user comes from the session. `radarEnabled` controls active radar/notification behavior.
 
-```json
-{
-  "email": "user@example.com",
-  "challenge": "client-generated-random-challenge"
-}
-```
+Known fixed-radius settings remain 500, 1 000, 2 000 and 5 000 m. Auto is represented separately in current application state/database and is still being tuned.
 
-Behavior:
+### Push
 
-1. Looks up the e-mail through Turf `/v6/users`.
-2. Upserts the local user and auth identity.
-3. Hashes and stores the one-time verification token.
-4. Hashes and stores the PWA challenge.
-5. Sends a 15-minute magic link through Resend.
+- `GET /api/push/public-key`
+- `POST /api/push/subscribe`
 
-Example success response:
+Subscription ownership comes from the authenticated local user.
 
-```json
-{
-  "status": "verification_sent",
-  "turfUserId": 28449,
-  "turfName": "blodyx"
-}
-```
+### Turfa taken-player history
 
-The raw verification token is not returned by the production registration response.
+The Turfa import module handles imported Turfer-vs-Turfer history. Imported data is stored separately in `turfa_taken_players`, allowing live observed history in `user_taken_players` to remain conceptually distinct.
 
-### Verify e-mail
+### Untaken geography import
 
-`GET /api/auth/verify?token=...`
+The untaken import module provides preview/import endpoints for a selected region. Payload points contain zone name and coordinates.
 
-Behavior:
+Matching behavior:
 
-- SHA-256 hashes the supplied token and matches `auth_tokens`.
-- Rejects missing, used or expired tokens.
-- Sets `user_auth.email_verified_at`.
-- Marks the verification token used.
-- Marks the pending unclaimed login challenge for that user verified.
+1. Exact zone name within `region_id`.
+2. PostGIS geographic fallback within 8 m.
+3. Any unresolved submitted point blocks import.
 
-Success:
+On successful import, the complement of the matched untaken set becomes historical taken-zone knowledge. Region/country history is also updated when appropriate.
 
-```json
-{
-  "verified": true,
-  "turfUserId": 28449,
-  "turfName": "blodyx"
-}
-```
+### Admin
 
-A verification token is single-use. Reuse returns HTTP 410.
+`GET /api/admin/status`
 
-### Claim verified login
+Requires admin authorization. The route is implemented in `backend/app/admin.py` and was verified live with HTTP 200 after the 2026-11-30 refactor.
 
-`POST /api/auth/claim`
+Response includes:
 
-Request:
+- database size and table statistics;
+- system/worker state;
+- zone totals and FTT count;
+- visible radar-player count;
+- users with radar/radius/position data;
+- imported taken-player count;
+- taken-zone count;
+- taken-region count;
+- taken-country count;
+- push-subscription count.
 
-```json
-{
-  "challenge": "same-client-generated-random-challenge"
-}
-```
-
-If the magic link has not been verified yet:
-
-```json
-{
-  "authenticated": false,
-  "status": "waiting_for_verification"
-}
-```
-
-After verification, a valid unclaimed challenge creates a 30-day session and sets cookie `turfradar_session` with `HttpOnly`, `Secure`, `SameSite=Lax`, path `/turfradar`.
-
-Success:
-
-```json
-{
-  "authenticated": true,
-  "turfUserId": 28449,
-  "turfName": "blodyx"
-}
-```
-
-Challenges are single-use and expire after 15 minutes.
-
-### Current user
-
-`GET /api/auth/me`
-
-Requires a valid session cookie.
-
-Example:
-
-```json
-{
-  "authenticated": true,
-  "turfUserId": 28449,
-  "turfName": "blodyx",
-  "email": "user@example.com"
-}
-```
-
-### Logout
-
-`POST /api/auth/logout`
-
-Deletes the current server session and removes the session cookie.
-
-```json
-{
-  "authenticated": false
-}
-```
-
-### Radar
-
-`GET /api/radar`
-
-Requires authentication. User identity comes from the session.
-
-Response contains:
-
-- authenticated user's Turf ID/name;
-- radius and radar-enabled state;
-- latest known position and position age;
-- count of nearby zones and known owners;
-- nearest zones with owner/region/distance metadata.
-
-The dashboard may inspect radar state even when `radarEnabled` is false. The flag controls active radar/notification behavior, not UI visibility or historical/profile collection.
-
-### Settings
-
-`PATCH /api/settings`
-
-Requires authentication. Changes only the authenticated user's row.
-
-Supported request fields:
-
-```json
-{
-  "radiusM": 2000,
-  "radarEnabled": true
-}
-```
-
-Allowed V1 radii:
-
-- 500 m
-- 1000 m
-- 2000 m
-- 5000 m
-
-Fields can be changed independently. Dashboard auto-refresh and settings-panel visibility are browser-local, not server settings.
-
-### Push public key
-
-`GET /api/push/public-key`
-
-Returns the public VAPID application-server key. This value is public by design.
-
-### Push subscribe
-
-`POST /api/push/subscribe`
-
-Requires authentication. Subscription ownership is taken from the current session, not a Turf ID request parameter.
-
-Request is a browser `PushSubscription` JSON object:
-
-```json
-{
-  "endpoint": "https://push-service.example/...",
-  "keys": {
-    "p256dh": "...",
-    "auth": "..."
-  }
-}
-```
-
-Subscriptions are upserted by endpoint and associated with the authenticated local user.
-
-### Push test helper
-
-The development-only Python helper can send a manual Web Push from inside the container. It must not be exposed as an unauthenticated public HTTP endpoint.
+The history aggregates are calculated separately to avoid one-to-many join multiplication.

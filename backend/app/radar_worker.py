@@ -116,7 +116,7 @@ def send_ftt_batch(cur, user_id, new_ftt):
 
 
 def scan_user(cur, user):
-    user_id, turf_user_id, turf_name, radius_m = user
+    user_id, turf_user_id, turf_name, radius_m, radar_mode = user
 
     cur.execute(
         """
@@ -164,7 +164,35 @@ def scan_user(cur, user):
           AND z.current_owner_id <> u.turf_user_id
           AND utp.opponent_turf_id IS NULL
           AND ttp.id IS NULL
-          AND ST_DWithin(z.location, u.location, u.radius_m)
+          AND (
+              (
+              u.radar_mode <> 'auto'
+              OR u.previous_location IS NULL
+              OR u.previous_position_updated_at IS NULL
+              OR EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at)) <= 0
+              OR (
+                  ST_Distance(u.previous_location, u.location)
+                  / EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at))
+              ) < 6.944
+          ) AND ST_DWithin(z.location, u.location, u.radius_m)
+          OR (
+              u.radar_mode = 'auto'
+              AND u.previous_location IS NOT NULL
+              AND u.previous_position_updated_at IS NOT NULL
+              AND EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at)) > 0
+              AND (
+                  ST_Distance(u.previous_location, u.location)
+                  / EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at))
+              ) >= 6.944
+              AND ST_DWithin(z.location, u.location, 20000)
+              AND ABS(
+                  ATAN2(
+                      SIN(ST_Azimuth(u.previous_location, u.location) - ST_Azimuth(u.location, z.location)),
+                      COS(ST_Azimuth(u.previous_location, u.location) - ST_Azimuth(u.location, z.location))
+                  )
+              ) <= RADIANS(15)
+          )
+          )
         ORDER BY distance_m
         """,
         (user_id,),
@@ -272,7 +300,35 @@ def scan_user(cur, user):
         JOIN users u ON u.id = %s
         WHERE z.is_ftt_candidate = TRUE
           AND u.location IS NOT NULL
-          AND ST_DWithin(z.location, u.location, u.radius_m)
+          AND (
+              (
+              u.radar_mode <> 'auto'
+              OR u.previous_location IS NULL
+              OR u.previous_position_updated_at IS NULL
+              OR EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at)) <= 0
+              OR (
+                  ST_Distance(u.previous_location, u.location)
+                  / EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at))
+              ) < 6.944
+          ) AND ST_DWithin(z.location, u.location, u.radius_m)
+          OR (
+              u.radar_mode = 'auto'
+              AND u.previous_location IS NOT NULL
+              AND u.previous_position_updated_at IS NOT NULL
+              AND EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at)) > 0
+              AND (
+                  ST_Distance(u.previous_location, u.location)
+                  / EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at))
+              ) >= 6.944
+              AND ST_DWithin(z.location, u.location, 20000)
+              AND ABS(
+                  ATAN2(
+                      SIN(ST_Azimuth(u.previous_location, u.location) - ST_Azimuth(u.location, z.location)),
+                      COS(ST_Azimuth(u.previous_location, u.location) - ST_Azimuth(u.location, z.location))
+                  )
+              ) <= RADIANS(15)
+          )
+          )
         ORDER BY distance_m
         """,
         (user_id,),
@@ -354,7 +410,7 @@ def main():
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, turf_user_id, turf_name, radius_m
+                SELECT id, turf_user_id, turf_name, radius_m, radar_mode
                 FROM users
                 WHERE radar_enabled = TRUE
                 """

@@ -75,6 +75,32 @@
             <ul id="unresolved-list"></ul>
         </details>
     </section>
+
+<section class="card" id="untaken-import-card">
+    <h2>Avancerad zonimport</h2>
+    <p class="muted">För test/avancerad användning. Klistra in källan från Turfas Untaken Map för en region. TurfRadar matchar otagna zoner mot den lokala zonbasen och räknar fram historiskt tagna zoner.</p>
+    <div class="untaken-flow">
+        <p><strong>Enklast:</strong> öppna rätt Untaken-karta på Turfa och exportera ett TurfRadar-underlag.</p>
+        <p><a id="turfa-region-link" href="https://turfa.nu/map/untaken/127" target="_blank" rel="noopener noreferrer">Öppna Västerbotten Untaken Map på Turfa ↗</a></p>
+        <p class="muted">Skapa ett bokmärke med namnet <strong>Exportera till TurfRadar</strong> och använd adressen nedan. Klicka bokmärket när Untaken-kartan är öppen.</p>
+        <textarea id="bookmarklet-code" rows="3" readonly></textarea>
+        <button type="button" id="copy-bookmarklet">Kopiera bookmarklet</button>
+        <label for="untaken-file"><strong>Ladda upp Turfa-export</strong></label>
+        <input id="untaken-file" type="file" accept="application/json,.json">
+        <div id="file-message" class="status-text" aria-live="polite"></div>
+    </div>
+    <details class="advanced-paste">
+        <summary>Avancerat: klistra in MapConfig/sidkälla</summary>
+        <label for="untaken-data"><strong>Turfa Untaken Map</strong></label>
+    <textarea id="untaken-data" rows="8" placeholder="Klistra in sidkällan eller texten som innehåller window.MapConfig här"></textarea>
+    </details>
+    <div class="button-row">
+        <button type="button" id="preview-untaken">Analysera</button>
+        <button type="button" id="import-untaken" disabled>Importera tagna zoner</button>
+    </div>
+    <div id="untaken-result" class="status-text" aria-live="polite"></div>
+</section>
+
 </main>
 <script src="/turfradar/import.js" defer></script>
 </body>

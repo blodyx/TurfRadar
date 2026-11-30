@@ -43,3 +43,9 @@ details { margin-top:14px; }
 .page-nav { display:flex; gap:8px; flex-wrap:wrap; }
 .page-nav a { color:var(--muted); text-decoration:none; font-weight:700; padding:8px 10px; border:1px solid var(--border); border-radius:10px; background:#0b1724; }
 .page-nav a[aria-current="page"] { color:var(--accent); border-color:var(--accent-strong); }
+
+#untaken-import-card textarea { width: 100%; margin: 10px 0; min-height: 150px; resize: vertical; }
+#untaken-import-card .button-row { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+#untaken-import-card .muted { opacity: .78; }
+
+.untaken-flow{display:grid;gap:10px;margin:12px 0}.untaken-flow input[type=file]{width:100%}#bookmarklet-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.78rem}.advanced-paste{margin:14px 0}.advanced-paste summary{cursor:pointer;font-weight:700}

@@ -16,15 +16,15 @@
 <body>
 <main class="app-shell">
     <header class="brand">
-        <img src="/turfradar/icons/icon-192.png" alt="" class="brand-logo" width="64" height="64">
+        <img src="/turfradar/icons/icon-192.png" alt="" class="brand-logo" width="48" height="48">
         <div class="brand-copy">
             <h1>TurfRadar</h1>
-            <p class="subtitle">Vad finns runt dig just nu?</p>
         </div>
         <nav class="top-nav" aria-label="Huvudmeny">
             <a href="/turfradar/" aria-current="page">Radar</a>
             <a href="/turfradar/import.html">Historik</a>
             <a href="/turfradar/help.html">Hjälp</a>
+            <button type="button" id="toggle-settings" class="nav-button" aria-expanded="false" aria-controls="settings-panel">Inställningar</button>
         </nav>
     </header>
 
@@ -42,27 +42,20 @@
     </section>
 
     <div id="radar-app" hidden>
-        <section class="card" id="profile" aria-live="polite">
-            <div class="loading">Laddar radar...</div>
-        </section>
+        <section id="settings-panel" class="settings-panel" hidden aria-label="Inställningar">
+            <div class="settings-summary">
+                <strong id="profile-name">TurfRadar</strong>
+                <span id="profile-meta" class="status-text">Laddar användardata...</span>
+            </div>
 
-        <section class="stats stats-single" aria-label="Unikaturfare">
-            <div class="stat"><strong id="zone-count">-</strong><span>unika turfare i närheten</span></div>
-        </section>
-
-        <div class="settings-header">
-            <h2>Inställningar</h2>
-            <button type="button" id="toggle-settings" class="settings-toggle" aria-expanded="false" aria-controls="settings-panel">Visa inställningar</button>
-        </div>
-
-        <div id="settings-panel" hidden>
             <section class="card" aria-labelledby="radius-heading">
-                <h3 id="radius-heading" class="settings-label">Radie</h3>
+                <h2 id="radius-heading" class="settings-label">Radie</h2>
                 <div class="radius-buttons" role="group" aria-label="Välj radarradie">
                     <button type="button" data-radius="500">500 m</button>
                     <button type="button" data-radius="1000">1 km</button>
                     <button type="button" data-radius="2000">2 km</button>
                     <button type="button" data-radius="5000">5 km</button>
+                    <button type="button" data-mode="auto">Auto</button>
                 </div>
             </section>
 
@@ -72,7 +65,7 @@
                     <input type="checkbox" id="radar-enabled">
                 </label>
                 <label class="toggle-row" for="auto-refresh">
-                    <span><strong>Auto-refresh</strong><small>Uppdatera sidan var 30:e sekund</small></span>
+                    <span><strong>Automatisk uppdatering</strong><small>Uppdaterar vyn var 30:e sekund</small></span>
                     <input type="checkbox" id="auto-refresh" checked>
                 </label>
                 <div class="button-row">
@@ -80,14 +73,24 @@
                     <button type="button" id="enable-push" class="action-button">Aktivera notiser</button>
                 </div>
                 <p class="status-text" id="push-status" aria-live="polite">Notiser är inte aktiverade</p>
-                <p class="status-text">Dashboard uppdaterad: <span id="last-refresh">-</span></p>
+                <p class="status-text">Senast uppdaterad: <span id="last-refresh">-</span></p>
                 <button type="button" id="logout" class="action-button logout-button">Logga ut</button>
             </section>
-        </div>
+        </section>
+
+        <section class="radar-summary" aria-label="Radarresultat">
+            <strong id="player-count">-</strong>
+            <span id="player-label">unika turfare</span>
+            <span class="summary-divider" aria-hidden="true">·</span>
+            <strong id="zone-count">-</strong>
+            <span id="zone-label">zoner</span>
+        </section>
 
         <section aria-labelledby="nearest-heading">
-            <h2 id="nearest-heading">Närmast</h2>
-            <div id="zones" class="zone-list" aria-live="polite"></div>
+            <h2 id="nearest-heading" class="visually-hidden">Turfare och zoner i närheten</h2>
+            <div id="zones" class="player-list" aria-live="polite">
+                <div class="card empty">Laddar radar...</div>
+            </div>
         </section>
     </div>
 </main>
