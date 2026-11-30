@@ -31,6 +31,7 @@ const elementIds = [
     "profile-name", "profile-meta", "radar-enabled", "auto-refresh", "refresh-now",
     "enable-push", "push-status", "last-refresh", "auth-card", "auth-form",
     "auth-email", "auth-submit", "auth-status", "radar-app", "toggle-settings", "install-app",
+    "push-unique-players", "push-ftt", "push-untaken-zones",
     "settings-panel", "logout", "radar-unique-players", "radar-untaken-zones",
     "untaken-zones", "radar-summary", "player-count", "player-label",
     "summary-divider", "zone-count", "zone-label"
@@ -324,6 +325,9 @@ async function loadRadar() {
         elements["radar-enabled"].checked = Boolean(data.user.radarEnabled);
         elements["radar-unique-players"].checked = uniquePlayersEnabled;
         elements["radar-untaken-zones"].checked = untakenZonesEnabled;
+        elements["push-unique-players"].checked = Boolean(data.user.pushUniquePlayers);
+        elements["push-ftt"].checked = Boolean(data.user.pushFtt);
+        elements["push-untaken-zones"].checked = Boolean(data.user.pushUntakenZones);
         updateRadiusButtons(data.user.radiusM, data.user.radarMode);
         renderProfile(data.user);
         renderSummary(
@@ -587,6 +591,36 @@ function bindEvents() {
             await loadRadar();
         } catch {
             elements["radar-untaken-zones"].checked = !enabled;
+        }
+    });
+
+    elements["push-unique-players"].addEventListener("change", async () => {
+        const enabled = elements["push-unique-players"].checked;
+        try {
+            await updateSettings({ pushUniquePlayers: enabled });
+            await loadRadar();
+        } catch {
+            elements["push-unique-players"].checked = !enabled;
+        }
+    });
+
+    elements["push-ftt"].addEventListener("change", async () => {
+        const enabled = elements["push-ftt"].checked;
+        try {
+            await updateSettings({ pushFtt: enabled });
+            await loadRadar();
+        } catch {
+            elements["push-ftt"].checked = !enabled;
+        }
+    });
+
+    elements["push-untaken-zones"].addEventListener("change", async () => {
+        const enabled = elements["push-untaken-zones"].checked;
+        try {
+            await updateSettings({ pushUntakenZones: enabled });
+            await loadRadar();
+        } catch {
+            elements["push-untaken-zones"].checked = !enabled;
         }
     });
 

@@ -64,7 +64,7 @@ async function loadStatus() {
             </tr>
         `).join("");
 
-        const tableNames = ["zones","users","user_auth","user_sessions","auth_challenges","auth_tokens","push_subscriptions","system_state","user_medals","user_taken_players","user_taken_zones","user_taken_regions","user_taken_countries","turfa_taken_players","user_assists","radar_player_state","radar_ftt_state"];
+        const tableNames = ["zones","users","user_auth","user_sessions","auth_challenges","auth_tokens","push_subscriptions","system_state","user_medals","user_taken_players","user_taken_zones","user_taken_regions","user_taken_countries","turfa_taken_players","user_assists","radar_player_state","radar_ftt_state","radar_untaken_zone_state"];
         document.getElementById("tablesTable").innerHTML = data.tables
             .filter(table => tableNames.includes(table.table_name))
             .map(table => `

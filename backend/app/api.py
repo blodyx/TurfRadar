@@ -51,6 +51,9 @@ class RadarSettings(BaseModel):
     radarMode: str | None = None
     radarUniquePlayers: bool | None = None
     radarUntakenZones: bool | None = None
+    pushUniquePlayers: bool | None = None
+    pushFtt: bool | None = None
+    pushUntakenZones: bool | None = None
 
 
 class PushKeys(BaseModel):
@@ -618,6 +621,9 @@ def radar(request: Request):
                     radar_mode,
                     radar_unique_players,
                     radar_untaken_zones,
+                    push_unique_players,
+                    push_ftt,
+                    push_untaken_zones,
                     latitude,
                     longitude,
                     position_updated_at,
@@ -815,6 +821,15 @@ def radar(request: Request):
             "radarUntakenZones":
                 user["radar_untaken_zones"],
 
+            "pushUniquePlayers":
+                user["push_unique_players"],
+
+            "pushFtt":
+                user["push_ftt"],
+
+            "pushUntakenZones":
+                user["push_untaken_zones"],
+
             "latitude":
                 user["latitude"],
 
@@ -854,6 +869,9 @@ def update_settings(
         and settings.radarMode is None
         and settings.radarUniquePlayers is None
         and settings.radarUntakenZones is None
+        and settings.pushUniquePlayers is None
+        and settings.pushFtt is None
+        and settings.pushUntakenZones is None
     ):
         raise HTTPException(
             status_code=400,
@@ -904,6 +922,18 @@ def update_settings(
                         %(radar_untaken_zones)s,
                         radar_untaken_zones
                     ),
+                    push_unique_players = COALESCE(
+                        %(push_unique_players)s,
+                        push_unique_players
+                    ),
+                    push_ftt = COALESCE(
+                        %(push_ftt)s,
+                        push_ftt
+                    ),
+                    push_untaken_zones = COALESCE(
+                        %(push_untaken_zones)s,
+                        push_untaken_zones
+                    ),
                     updated_at = NOW()
                 WHERE id = %(user_id)s
                 RETURNING
@@ -911,7 +941,10 @@ def update_settings(
                     radar_enabled,
                     radar_mode,
                     radar_unique_players,
-                    radar_untaken_zones
+                    radar_untaken_zones,
+                    push_unique_players,
+                    push_ftt,
+                    push_untaken_zones
                 """,
                 {
                     "radius_m": settings.radiusM,
@@ -919,6 +952,9 @@ def update_settings(
                     "radar_mode": settings.radarMode,
                     "radar_unique_players": settings.radarUniquePlayers,
                     "radar_untaken_zones": settings.radarUntakenZones,
+                    "push_unique_players": settings.pushUniquePlayers,
+                    "push_ftt": settings.pushFtt,
+                    "push_untaken_zones": settings.pushUntakenZones,
                     "user_id": current_user["user_id"],
                 },
             )
@@ -937,6 +973,9 @@ def update_settings(
         "radarMode": row["radar_mode"],
         "radarUniquePlayers": row["radar_unique_players"],
         "radarUntakenZones": row["radar_untaken_zones"],
+        "pushUniquePlayers": row["push_unique_players"],
+        "pushFtt": row["push_ftt"],
+        "pushUntakenZones": row["push_untaken_zones"],
     }
 
 

@@ -8,7 +8,6 @@ from pywebpush import WebPushException, webpush
 
 VAPID_PRIVATE_KEY = "/run/secrets/vapid_private.pem"
 VAPID_SUBJECT = "mailto:kapten@farstad.se"
-FTT_PUSH_TEST_TURF_USER_ID = 28449
 
 
 def get_connection():
@@ -115,8 +114,37 @@ def send_ftt_batch(cur, user_id, new_ftt):
     return delivered
 
 
+def send_untaken_zone_batch(cur, user_id, new_zones):
+    nearest = min(new_zones, key=lambda item: item["distance_m"])
+    if len(new_zones) == 1:
+        title = "📍 Otagen zon i närheten"
+        body = f"{nearest['zone_name']} · {distance_text(nearest['distance_m'])}"
+    else:
+        title = f"📍 {len(new_zones)} otagna zoner i närheten"
+        body = f"Närmast: {nearest['zone_name']}, {distance_text(nearest['distance_m'])} bort."
+
+    delivered = send_payload(
+        cur,
+        user_id,
+        {"title": title, "body": body, "url": "/turfradar/"},
+        "ZONE PUSH",
+    )
+    if delivered:
+        print(f"  ZONE PUSH sent | {len(new_zones)} zones | nearest {nearest['zone_name']}", flush=True)
+    return delivered
+
+
 def scan_user(cur, user):
-    user_id, turf_user_id, turf_name, radius_m, radar_mode = user
+    (
+        user_id,
+        turf_user_id,
+        turf_name,
+        radius_m,
+        radar_mode,
+        push_unique_players,
+        push_ftt,
+        push_untaken_zones,
+    ) = user
 
     cur.execute(
         """
@@ -275,7 +303,7 @@ def scan_user(cur, user):
             })
 
     unique_notification_sent = 0
-    if new_players and send_unique_batch(cur, user_id, new_players):
+    if push_unique_players and new_players and send_unique_batch(cur, user_id, new_players):
         ids = [item["opponent_turf_id"] for item in new_players]
         cur.execute(
             """
@@ -366,7 +394,7 @@ def scan_user(cur, user):
 
     ftt_notification_sent = 0
     if (
-        turf_user_id == FTT_PUSH_TEST_TURF_USER_ID
+        push_ftt
         and new_ftt
         and send_ftt_batch(cur, user_id, new_ftt)
     ):
@@ -382,10 +410,159 @@ def scan_user(cur, user):
         )
         ftt_notification_sent = 1
 
+    new_zone_notifications = []
+    if push_untaken_zones:
+        cur.execute(
+            """
+            SELECT
+                z.id,
+                z.name,
+                ROUND(ST_Distance(z.location, u.location))::INTEGER AS distance_m
+            FROM zones z
+            JOIN users u ON u.id = %s
+            WHERE
+                u.location IS NOT NULL
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM user_taken_zones utz
+                    WHERE utz.user_id = u.id
+                      AND utz.zone_id = z.id
+                )
+                AND (
+                    (
+                        (
+                            u.radar_mode <> 'auto'
+                            OR u.previous_location IS NULL
+                            OR u.previous_position_updated_at IS NULL
+                            OR EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at)) <= 0
+                            OR (
+                                ST_Distance(u.previous_location, u.location)
+                                / EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at))
+                            ) < 6.944
+                        )
+                        AND ST_DWithin(z.location, u.location, u.radius_m)
+                    )
+                    OR (
+                        u.radar_mode = 'auto'
+                        AND u.previous_location IS NOT NULL
+                        AND u.previous_position_updated_at IS NOT NULL
+                        AND EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at)) > 0
+                        AND (
+                            ST_Distance(u.previous_location, u.location)
+                            / EXTRACT(EPOCH FROM (u.position_updated_at - u.previous_position_updated_at))
+                        ) >= 6.944
+                        AND ST_DWithin(z.location, u.location, 20000)
+                        AND ABS(
+                            ATAN2(
+                                SIN(ST_Azimuth(u.previous_location, u.location) - ST_Azimuth(u.location, z.location)),
+                                COS(ST_Azimuth(u.previous_location, u.location) - ST_Azimuth(u.location, z.location))
+                            )
+                        ) <= RADIANS(15)
+                    )
+                )
+            ORDER BY distance_m
+            LIMIT 50
+            """,
+            (user_id,),
+        )
+        untaken_zones = cur.fetchall()
+        visible_zone_ids = [zone[0] for zone in untaken_zones]
+
+        if visible_zone_ids:
+            cur.execute(
+                """
+                UPDATE radar_untaken_zone_state
+                SET currently_visible = FALSE
+                WHERE user_id = %s
+                  AND currently_visible = TRUE
+                  AND NOT (zone_id = ANY(%s))
+                """,
+                (user_id, visible_zone_ids),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE radar_untaken_zone_state
+                SET currently_visible = FALSE
+                WHERE user_id = %s AND currently_visible = TRUE
+                """,
+                (user_id,),
+            )
+
+        for zone_id, zone_name, distance_m in untaken_zones:
+            cur.execute(
+                """
+                SELECT currently_visible, notified_at
+                FROM radar_untaken_zone_state
+                WHERE user_id = %s AND zone_id = %s
+                """,
+                (user_id, zone_id),
+            )
+            state = cur.fetchone()
+            was_visible = bool(state and state[0])
+            notified_at = state[1] if state else None
+
+            cur.execute(
+                """
+                INSERT INTO radar_untaken_zone_state (
+                    user_id, zone_id, currently_visible, first_seen_at, last_seen_at
+                )
+                VALUES (%s, %s, TRUE, NOW(), NOW())
+                ON CONFLICT (user_id, zone_id)
+                DO UPDATE SET
+                    currently_visible = TRUE,
+                    last_seen_at = NOW()
+                """,
+                (user_id, zone_id),
+            )
+
+            eligible = state is None or notified_at is None
+            if not eligible and not was_visible:
+                cur.execute(
+                    "SELECT NOW() - %s >= INTERVAL '30 minutes'",
+                    (notified_at,),
+                )
+                eligible = cur.fetchone()[0]
+
+            if eligible:
+                new_zone_notifications.append({
+                    "zone_id": zone_id,
+                    "zone_name": zone_name,
+                    "distance_m": distance_m,
+                })
+    else:
+        cur.execute(
+            """
+            UPDATE radar_untaken_zone_state
+            SET currently_visible = FALSE
+            WHERE user_id = %s AND currently_visible = TRUE
+            """,
+            (user_id,),
+        )
+
+    zone_notification_sent = 0
+    if (
+        push_untaken_zones
+        and new_zone_notifications
+        and send_untaken_zone_batch(cur, user_id, new_zone_notifications)
+    ):
+        ids = [item["zone_id"] for item in new_zone_notifications]
+        cur.execute(
+            """
+            UPDATE radar_untaken_zone_state
+            SET notified_at = NOW()
+            WHERE user_id = %s
+              AND zone_id = ANY(%s)
+            """,
+            (user_id, ids),
+        )
+        zone_notification_sent = 1
+
     print(
         f"Radar {turf_name}: {len(zones)} unique-player zones, "
         f"{len(players)} unique players, {len(ftt_zones)} FTT candidates, "
-        f"{unique_notification_sent} unique push, {ftt_notification_sent} FTT push",
+        f"{unique_notification_sent} unique push, {ftt_notification_sent} FTT push, "
+        f"{zone_notification_sent} zone push",
         flush=True,
     )
 
@@ -410,7 +587,15 @@ def main():
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, turf_user_id, turf_name, radius_m, radar_mode
+                SELECT
+                    id,
+                    turf_user_id,
+                    turf_name,
+                    radius_m,
+                    radar_mode,
+                    push_unique_players,
+                    push_ftt,
+                    push_untaken_zones
                 FROM users
                 WHERE radar_enabled = TRUE
                 """

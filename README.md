@@ -1,86 +1,43 @@
 # TurfRadar
 
-TurfRadar is a mobile-first PWA that monitors the Turf world around a player and is intended to notify the player when something worth acting on appears nearby.
+TurfRadar is a mobile-first web app and installable PWA for Turf players. It keeps a local view of the Turf world, finds relevant zones around a player's recent position, and can send Web Push notifications.
 
-The project started with a deliberately simple V1 idea:
+## What it does
 
-`latest known position -> nearby Turf zones -> opportunity rules -> notification`
+- Syncs zones, takeovers, rounds, user profiles and locations from Turf API v6.
+- Uses PostgreSQL/PostGIS for zone and proximity data.
+- Provides a FastAPI backend with email magic-link sign-in and user-scoped APIs.
+- Offers radar modes for nearby opportunities, including experimental Auto mode.
+- Tracks player and geographic history, supports history imports, and collects assists prospectively.
+- Identifies first-time-takeover (FTT) and untaken-zone opportunities.
+- Supports an admin view and an installable PWA with Web Push.
 
-## Current state
-
-Working today:
-
-- Ubuntu 24.04 LTS / Docker Compose deployment on a Contabo VPS
-- PostgreSQL 17 + PostGIS 3.5
-- Full Turf v6 zone bootstrap, about 157,496 zones in the current database
-- Incremental takeover ingestion using `/v6/feeds/takeover?afterDate=...`
-- Turf round tracking and automatic owner reset at a new round
-- Live Turf user location tracking
-- V6 user profile and medal sync
-- PostGIS radius radar
-- FastAPI backend behind Caddy/HTTPS
-- Mobile dashboard at `https://farstad.se/turfradar/`
-- Server-side radius and radar on/off settings
-- Client-side optional 30-second dashboard auto-refresh
-- Installable PWA on iPhone
-- Web Push subscription and verified push delivery to iPhone even while TurfRadar is closed
-- One-command deployment with `./deploy.sh`
-
-## V1 scope
-
-The intended opportunity types are:
-
-1. Unikaturfare: nearby zone owned by a player the user has never taken a zone from.
-2. Untaken zone: nearby zone the user has never taken.
-3. Untaken region: nearby zone in a region where the user has never taken a zone.
-4. Combined opportunities: one location satisfying multiple rules should rank higher and generate one useful notification rather than several.
-
-Historical take/zone/region data is currently parked because there is not yet a clean import source. It must not block the rest of V1.
+Push preferences and some other database-backed features require their corresponding SQL migrations to be applied before deploying the code.
 
 ## Repository layout
 
 ```text
-TurfRadar/
-├── backend/
-│   ├── Dockerfile
-│   ├── requirements.txt
-│   └── app/
-├── database/
-├── docs/
-│   ├── API.md
-│   ├── ARCHITECTURE.md
-│   ├── OPERATIONS.md
-│   └── STATUS.md
-├── frontend/
-├── secrets/              # ignored by Git
-├── compose.yaml
-├── deploy.sh
-├── .env                  # ignored by Git
-└── README.md
+backend/   FastAPI application and background workers
+database/  SQL schema migrations
+docs/      Architecture, API, status and operations documentation
+frontend/  PWA source files
+compose.yaml
+deploy.sh
 ```
 
-## Deploy
+## Deployment
 
-From the project directory on the server:
+The production deployment process and operational commands are documented in [docs/OPERATIONS.md](docs/OPERATIONS.md). On the configured server, the normal deployment entry point is:
 
 ```bash
 ./deploy.sh
 ```
 
-The deployment validates Compose, builds/starts the services, deploys the complete frontend to `/var/www/turfradar/`, and prints service status.
+Review and apply any required database migrations separately before deploying code that depends on them. Do not commit `.env` or files in `secrets/`.
 
 ## Documentation
 
-- `docs/STATUS.md` - current project checkpoint and next steps
-- `docs/ARCHITECTURE.md` - system architecture and design decisions
-- `docs/API.md` - Turf v6 endpoints and TurfRadar API
-- `docs/OPERATIONS.md` - server operations, deployment, troubleshooting and backup TODOs
-
-## Important design rules
-
-- TurfRadar production logic uses Turf API v6.
-- Turf IDs are preserved as the stable external identities for Turf zones and players.
-- Position age is recorded and shown, but an old last-known position does not make the radar blind.
-- `radar_enabled` controls radar/notifier behavior, not historical/profile data collection.
-- `.env` and `secrets/` must never be committed.
-- Current-owner NULL values from this mid-round bootstrap must not be assumed to mean neutral until a known round reset establishes a complete baseline.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - system architecture and design decisions
+- [docs/API.md](docs/API.md) - Turf v6 and TurfRadar API notes
+- [docs/OPERATIONS.md](docs/OPERATIONS.md) - deployment, operations and troubleshooting
+- [docs/STATUS.md](docs/STATUS.md) - project status and follow-up work
