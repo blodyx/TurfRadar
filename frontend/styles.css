@@ -41,6 +41,7 @@ h1 { margin: 0; font-size: 1.45rem; }
     font-weight: 700;
     font-size: .85rem;
 }
+.install-button { color: var(--accent); border-color: var(--accent-strong); }
 .top-nav a[aria-current="page"], .nav-button[aria-expanded="true"] { color: var(--accent); border-color: var(--accent-strong); }
 
 .card { padding: 14px; margin-bottom: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }

@@ -14,12 +14,23 @@ const COUNTRY_DISPLAY_NAMES = new Intl.DisplayNames(["sv-SE"], { type: "region" 
 const elements = {};
 let refreshTimer = null;
 let claimTimer = null;
+let deferredInstallPrompt = null;
+
+window.addEventListener("beforeinstallprompt", event => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+});
+
+window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    if (elements["install-app"]) elements["install-app"].hidden = true;
+});
 
 const elementIds = [
     "notice", "player-count", "player-label", "zone-count", "zone-label", "zones",
     "profile-name", "profile-meta", "radar-enabled", "auto-refresh", "refresh-now",
     "enable-push", "push-status", "last-refresh", "auth-card", "auth-form",
-    "auth-email", "auth-submit", "auth-status", "radar-app", "toggle-settings",
+    "auth-email", "auth-submit", "auth-status", "radar-app", "toggle-settings", "install-app",
     "settings-panel", "logout", "radar-unique-players", "radar-untaken-zones",
     "untaken-zones", "radar-summary", "player-count", "player-label",
     "summary-divider", "zone-count", "zone-label"
@@ -101,6 +112,30 @@ function clearNotice() {
     elements.notice.hidden = true;
     elements.notice.textContent = "";
     elements.notice.className = "notice";
+}
+
+async function installApp() {
+    if (!deferredInstallPrompt) {
+        showNotice(
+            "Öppna webbläsarens meny och välj ”Installera TurfRadar” (Chrome/Edge) eller ”Lägg till på hemskärmen” (Safari).",
+            "info"
+        );
+        return;
+    }
+
+    const installPrompt = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+
+    try {
+        await installPrompt.prompt();
+        const choice = await installPrompt.userChoice;
+        if (choice.outcome === "accepted") {
+            showNotice("TurfRadar installeras som en app.", "success");
+        }
+    } catch (error) {
+        console.error(error);
+        showNotice("Installationen kunde inte startas. Prova via webbläsarens meny.", "error");
+    }
 }
 
 function showAuth(message = "") {
@@ -562,6 +597,7 @@ function bindEvents() {
 
     elements["refresh-now"].addEventListener("click", loadRadar);
     elements["enable-push"].addEventListener("click", enablePushNotifications);
+    elements["install-app"].addEventListener("click", installApp);
     elements["toggle-settings"].addEventListener("click", () => {
         setSettingsVisible(elements["settings-panel"].hidden);
     });
@@ -571,6 +607,13 @@ function bindEvents() {
 async function initialize() {
     cacheElements();
     bindEvents();
+
+    if (
+        window.matchMedia?.("(display-mode: standalone)").matches
+        || navigator.standalone === true
+    ) {
+        elements["install-app"].hidden = true;
+    }
 
     const savedAutoRefresh = localStorage.getItem(AUTO_REFRESH_KEY);
     if (savedAutoRefresh !== null) {
