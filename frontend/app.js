@@ -9,6 +9,7 @@ const CLAIM_POLL_MS = 3_000;
 const CHALLENGE_KEY = "turfradar-login-challenge";
 const SETTINGS_VISIBLE_KEY = "turfradar-settings-visible";
 const AUTO_REFRESH_KEY = "turfradar-auto-refresh";
+const COUNTRY_DISPLAY_NAMES = new Intl.DisplayNames(["sv-SE"], { type: "region" });
 
 const elements = {};
 let refreshTimer = null;
@@ -19,7 +20,9 @@ const elementIds = [
     "profile-name", "profile-meta", "radar-enabled", "auto-refresh", "refresh-now",
     "enable-push", "push-status", "last-refresh", "auth-card", "auth-form",
     "auth-email", "auth-submit", "auth-status", "radar-app", "toggle-settings",
-    "settings-panel", "logout"
+    "settings-panel", "logout", "radar-unique-players", "radar-untaken-zones",
+    "untaken-zones", "radar-summary", "player-count", "player-label",
+    "summary-divider", "zone-count", "zone-label"
 ];
 
 // -----------------------------------------------------------------------------
@@ -65,6 +68,12 @@ function formatDistance(metres) {
     const value = Number(metres) || 0;
     if (value < 1000) return `${Math.round(value)} m`;
     return `${(value / 1000).toLocaleString("sv-SE", { maximumFractionDigits: 1 })} km`;
+}
+
+function displayCountry(country) {
+    if (!country) return "";
+    if (!/^[a-z]{2}$/i.test(country)) return country;
+    return COUNTRY_DISPLAY_NAMES.of(country.toUpperCase()) || country;
 }
 
 function formatAge(seconds) {
@@ -157,27 +166,43 @@ function groupZonesByOwner(zones) {
         .sort((a, b) => Number(a.zones[0]?.distance_m) - Number(b.zones[0]?.distance_m));
 }
 
-function renderSummary(groups, zones) {
+function renderSummary(groups, uniquePlayerZones, uniquePlayersEnabled, untakenZones, untakenZonesEnabled) {
     const playerCount = groups.length;
-    const zoneCount = zones.length;
+    const showSummary = uniquePlayersEnabled || untakenZonesEnabled;
+
+    elements["radar-summary"].hidden = !showSummary;
+    elements["player-count"].hidden = !uniquePlayersEnabled;
+    elements["player-label"].hidden = !uniquePlayersEnabled;
+    elements["summary-divider"].hidden = !uniquePlayersEnabled;
+    elements["zone-count"].hidden = !showSummary;
+    elements["zone-label"].hidden = !showSummary;
 
     elements["player-count"].textContent = playerCount.toLocaleString("sv-SE");
     elements["player-label"].textContent = plural(playerCount, "unik turfare", "unika turfare");
+
+    const zoneCount = untakenZonesEnabled ? untakenZones.length : uniquePlayerZones.length;
     elements["zone-count"].textContent = zoneCount.toLocaleString("sv-SE");
-    elements["zone-label"].textContent = plural(zoneCount, "zon", "zoner");
+    elements["zone-label"].textContent = untakenZonesEnabled
+        ? plural(zoneCount, "otagen zon", "otagna zoner")
+        : plural(zoneCount, "zon", "zoner");
 }
 
-function renderRadarResults(zones) {
+function renderRadarResults(zones, uniquePlayersEnabled, untakenZonesEnabled, untakenZones) {
     elements.zones.replaceChildren();
 
+    if (!uniquePlayersEnabled) {
+        return;
+    }
+
     if (!zones.length) {
-        renderSummary([], []);
-        append(elements.zones, "div", "card empty", "Inga Turf-möjligheter hittades inom den valda radien.");
+        const message = untakenZonesEnabled && untakenZones.length
+            ? "Inga unika turfare hittades inom den valda radien."
+            : "Inga Turf-möjligheter hittades inom den valda radien.";
+        append(elements.zones, "div", "card empty", message);
         return;
     }
 
     const groups = groupZonesByOwner(zones);
-    renderSummary(groups, zones);
 
     for (const group of groups) {
         const card = document.createElement("article");
@@ -205,17 +230,76 @@ function renderRadarResults(zones) {
     }
 }
 
+function renderUntakenZones(zones, enabled) {
+    elements["untaken-zones"].replaceChildren();
+    if (!enabled) return;
+
+    append(elements["untaken-zones"], "h2", "settings-label untaken-heading", "Otagna zoner");
+    if (!zones.length) {
+        append(elements["untaken-zones"], "div", "card empty", "Inga otagna zoner hittades inom den valda radien.");
+        return;
+    }
+
+    const card = append(elements["untaken-zones"], "article", "card player-card", "");
+    const zoneList = append(card, "div", "player-zones", "");
+    for (const zone of zones) {
+        const row = append(zoneList, "div", "zone-row", "");
+        const details = append(row, "div", "zone-details", "");
+        const title = append(details, "div", "zone-title", "");
+        append(title, "div", "zone-name", zone.name);
+        if (zone.is_ftt_candidate) {
+            const badge = append(title, "span", "ftt-badge", "FTT");
+            badge.setAttribute("role", "img");
+            badge.setAttribute("aria-label", "First To Take");
+        }
+        const scopes = append(details, "div", "zone-scopes", "");
+        const labels = [
+            ["Kommun", zone.area_name, zone.area_taken],
+            ["Region", zone.region_name, zone.region_taken],
+            ["Land", displayCountry(zone.effective_country), zone.country_taken]
+        ];
+        for (const [label, name, taken] of labels) {
+            if (!name) continue;
+            const tag = append(
+                scopes,
+                "span",
+                `scope-tag ${taken ? "taken" : "untaken"}`,
+                name
+            );
+            tag.setAttribute("role", "img");
+            tag.setAttribute(
+                "aria-label",
+                `${label}: ${name}, ${taken ? "tagen" : "ej registrerad som tagen"}`
+            );
+        }
+        append(row, "div", "distance", formatDistance(zone.distance_m));
+    }
+}
+
 async function loadRadar() {
     elements["refresh-now"].disabled = true;
 
     try {
         const data = await requestJson(`${API_BASE}/radar`);
         const zones = data.zones || [];
+        const untakenZones = data.untakenZones || [];
+        const uniquePlayersEnabled = Boolean(data.user.radarUniquePlayers);
+        const untakenZonesEnabled = Boolean(data.user.radarUntakenZones);
 
         elements["radar-enabled"].checked = Boolean(data.user.radarEnabled);
+        elements["radar-unique-players"].checked = uniquePlayersEnabled;
+        elements["radar-untaken-zones"].checked = untakenZonesEnabled;
         updateRadiusButtons(data.user.radiusM, data.user.radarMode);
         renderProfile(data.user);
-        renderRadarResults(zones);
+        renderSummary(
+            groupZonesByOwner(zones),
+            zones,
+            uniquePlayersEnabled,
+            untakenZones,
+            untakenZonesEnabled
+        );
+        renderRadarResults(zones, uniquePlayersEnabled, untakenZonesEnabled, untakenZones);
+        renderUntakenZones(untakenZones, untakenZonesEnabled);
         elements["last-refresh"].textContent = new Date().toLocaleTimeString("sv-SE");
     } catch (error) {
         if (/401|authenticated|session/i.test(error.message)) {
@@ -448,6 +532,26 @@ function bindEvents() {
             await loadRadar();
         } catch {
             elements["radar-enabled"].checked = !enabled;
+        }
+    });
+
+    elements["radar-unique-players"].addEventListener("change", async () => {
+        const enabled = elements["radar-unique-players"].checked;
+        try {
+            await updateSettings({ radarUniquePlayers: enabled });
+            await loadRadar();
+        } catch {
+            elements["radar-unique-players"].checked = !enabled;
+        }
+    });
+
+    elements["radar-untaken-zones"].addEventListener("change", async () => {
+        const enabled = elements["radar-untaken-zones"].checked;
+        try {
+            await updateSettings({ radarUntakenZones: enabled });
+            await loadRadar();
+        } catch {
+            elements["radar-untaken-zones"].checked = !enabled;
         }
     });
 

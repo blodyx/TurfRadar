@@ -30,6 +30,7 @@ INSERT INTO zones (
     points_per_hour,
     takeover_points,
     total_takeovers,
+    is_ftt_candidate,
     date_created,
     updated_at
 )
@@ -52,6 +53,7 @@ VALUES (
     %(points_per_hour)s,
     %(takeover_points)s,
     %(total_takeovers)s,
+    %(is_ftt_candidate)s,
     %(date_created)s,
     NOW()
 )
@@ -71,6 +73,7 @@ DO UPDATE SET
     points_per_hour = EXCLUDED.points_per_hour,
     takeover_points = EXCLUDED.takeover_points,
     total_takeovers = EXCLUDED.total_takeovers,
+    is_ftt_candidate = EXCLUDED.is_ftt_candidate,
     date_created = EXCLUDED.date_created,
     updated_at = NOW()
 """
@@ -106,6 +109,7 @@ def main():
                         "points_per_hour": zone.get("pointsPerHour"),
                         "takeover_points": zone.get("takeoverPoints"),
                         "total_takeovers": zone.get("totalTakeovers"),
+                        "is_ftt_candidate": zone.get("totalTakeovers") == 0,
                         "date_created": zone.get("dateCreated"),
                     },
                 )

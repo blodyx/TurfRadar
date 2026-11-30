@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#07111f">
-    <title>Importera historik från Turfa - TurfRadar</title>
+    <title>Historik - TurfRadar</title>
     <link rel="stylesheet" href="/turfradar/import.css">
     <link rel="apple-touch-icon" href="/turfradar/icons/apple-touch-icon.png">
 </head>
@@ -13,93 +13,113 @@
     <header class="topbar">
         <nav class="page-nav" aria-label="Huvudmeny">
             <a href="/turfradar/">Radar</a>
-            <a href="/turfradar/import.html" aria-current="page">Importera</a>
+            <a href="/turfradar/import.html" aria-current="page">Historik</a>
             <a href="/turfradar/help.html">Hjälp</a>
         </nav>
         <div>
-            <h1>Importera historik från Turfa</h1>
-            <p>Lägg in din historik från Turfa så att TurfRadar vet vilka turfare du redan har tagit zoner från.</p>
+            <h1>Historik</h1>
+            <p>Öppna den del du vill importera eller granska.</p>
         </div>
     </header>
 
-    <section class="card instructions">
-        <h2>Hämta din historik från Turfa</h2>
-        <ol>
-            <li>Logga in på Turfa, öppna <strong>Turfer vs Turfer</strong> och välj <strong>Total</strong>.</li>
-            <li>Kopiera hela tabellen på första sidan och klistra in den nedan.</li>
-            <li>Tryck <strong>Lägg till sida</strong>. Har du fler sidor på Turfa gör du samma sak med varje sida.</li>
-            <li>När alla sidor är tillagda kontrollerar du sammanfattningen och trycker på <strong>Importera historik</strong>.</li>
-        </ol>
-        <p>TurfRadar importerar bara turfare som du faktiskt har tagit minst en zon från. Du kan köra importen igen senare utan att skapa dubbletter.</p>
-    </section>
+    <section class="history-section">
+        <button type="button" id="toggle-tvt" class="history-section-toggle" aria-expanded="false" aria-controls="tvt-panel">
+            <span>Turfer vs Turfer (TVT)</span>
+            <span class="history-toggle-label">Visa</span>
+        </button>
+        <div id="tvt-panel" class="history-section-panel" role="region" aria-label="Turfer vs Turfer (TVT)" hidden>
+            <section class="card instructions">
+                <h2>Hämta din TVT-historik från Turfa</h2>
+                <p><strong>Använd en dator:</strong> Turfas vy för Turfer vs Turfer visas inte på mobil.</p>
+                <ol>
+                    <li>Logga in på Turfa, öppna <strong>Turfer vs Turfer</strong> och välj <strong>Total</strong>.</li>
+                    <li>Kopiera hela tabellen på första sidan och klistra in den nedan.</li>
+                    <li>Tryck <strong>Lägg till sida</strong>. Har du fler sidor på Turfa gör du samma sak med varje sida.</li>
+                    <li>När alla sidor är tillagda kontrollerar du sammanfattningen och trycker på <strong>Importera historik</strong>.</li>
+                </ol>
+                <p>TurfRadar importerar bara turfare som du faktiskt har tagit minst en zon från. Du kan köra importen igen senare utan att skapa dubbletter.</p>
+            </section>
 
-    <section id="current-status" class="card status-card" aria-live="polite">
-        Läser tidigare import...
-    </section>
+            <section id="current-status" class="card status-card" aria-live="polite">
+                Läser tidigare import...
+            </section>
 
-    <section class="card">
-        <label for="turfa-data" class="field-label">Klistra in en sida från Turfa</label>
-        <textarea id="turfa-data" rows="13" spellcheck="false" placeholder="Klistra in den kopierade tabellen här..."></textarea>
-        <div class="button-row">
-            <button type="button" id="add-page" class="button primary">Lägg till sida</button>
-            <button type="button" id="clear-import" class="button secondary">Rensa allt</button>
+            <section class="card">
+                <label for="turfa-data" class="field-label">Klistra in en sida från Turfa</label>
+                <textarea id="turfa-data" rows="13" spellcheck="false" placeholder="Klistra in den kopierade tabellen här..."></textarea>
+                <div class="button-row">
+                    <button type="button" id="add-page" class="button primary">Lägg till sida</button>
+                    <button type="button" id="clear-import" class="button secondary">Rensa allt</button>
+                </div>
+                <p id="parse-message" class="message" aria-live="polite"></p>
+            </section>
+
+            <section class="summary-grid" aria-label="TVT-importöversikt">
+                <div class="summary"><strong id="page-count">0</strong><span>sidor tillagda</span></div>
+                <div class="summary"><strong id="row-count">0</strong><span>turfare totalt</span></div>
+                <div class="summary"><strong id="taken-count">0</strong><span>du har tagit från</span></div>
+                <div class="summary"><strong id="take-total">0</strong><span>tagningar i historiken</span></div>
+            </section>
+
+            <section class="card preview-card">
+                <div class="section-heading">
+                    <h2>Det här kommer att importeras</h2>
+                    <span id="preview-note">Inga sidor tillagda</span>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Namn</th><th>Takes</th><th>Första take</th></tr></thead>
+                        <tbody id="preview-body"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="card import-actions">
+                <button type="button" id="import-data" class="button primary large" disabled>Importera historik</button>
+                <p id="import-message" class="message" aria-live="polite"></p>
+                <details id="unresolved-details" hidden>
+                    <summary>Namn som inte kunde matchas</summary>
+                    <ul id="unresolved-list"></ul>
+                </details>
+            </section>
         </div>
-        <p id="parse-message" class="message" aria-live="polite"></p>
     </section>
 
-    <section class="summary-grid" aria-label="Importöversikt">
-        <div class="summary"><strong id="page-count">0</strong><span>sidor tillagda</span></div>
-        <div class="summary"><strong id="row-count">0</strong><span>turfare totalt</span></div>
-        <div class="summary"><strong id="taken-count">0</strong><span>du har tagit från</span></div>
-        <div class="summary"><strong id="take-total">0</strong><span>tagningar i historiken</span></div>
-    </section>
-
-    <section class="card preview-card">
-        <div class="section-heading">
-            <h2>Det här kommer att importeras</h2>
-            <span id="preview-note">Inga sidor tillagda</span>
-        </div>
-        <div class="table-wrap">
-            <table>
-                <thead><tr><th>Namn</th><th>Takes</th><th>Första take</th></tr></thead>
-                <tbody id="preview-body"></tbody>
-            </table>
+    <section class="history-section">
+        <button type="button" id="toggle-untaken" class="history-section-toggle" aria-expanded="false" aria-controls="untaken-panel">
+            <span>Otagna zoner</span>
+            <span class="history-toggle-label">Visa</span>
+        </button>
+        <div id="untaken-panel" class="history-section-panel" role="region" aria-label="Otagna zoner" hidden>
+            <section class="card geography-load-card">
+                <h2>Ladda komplett zonhistorik</h2>
+                <p class="muted">Hämtar dina tagna zoner samt kommuner, regioner och länder från Lundkvists Turf-lista. Användarnamnet hämtas automatiskt från ditt TurfRadar-konto.</p>
+                <button type="button" id="load-geography-history" class="button primary large">Ladda historik</button>
+                <p id="geography-load-message" class="message" aria-live="polite"></p>
+            </section>
         </div>
     </section>
 
-    <section class="card import-actions">
-        <button type="button" id="import-data" class="button primary large" disabled>Importera historik</button>
-        <p id="import-message" class="message" aria-live="polite"></p>
-        <details id="unresolved-details" hidden>
-            <summary>Namn som inte kunde matchas</summary>
-            <ul id="unresolved-list"></ul>
-        </details>
+    <section class="history-section">
+        <button type="button" id="toggle-assist" class="history-section-toggle" aria-expanded="false" aria-controls="assist-panel">
+            <span>Assist</span>
+            <span class="history-toggle-label">Visa</span>
+        </button>
+        <div id="assist-panel" class="history-section-panel" role="region" aria-label="Assist" hidden>
+            <section class="card assist-history" aria-label="Assisthistorik">
+                <p class="assist-note">TurfRadar samlar assist-historik från och med att funktionen aktiverades.</p>
+                <div class="summary-grid assist-summary-grid">
+                    <div class="summary"><strong id="assist-total">0</strong><span>Observerade assists</span></div>
+                    <div class="summary"><strong id="assist-unique-turfers">0</strong><span>Unika turfare</span></div>
+                    <div class="summary"><strong id="assist-unique-zones">0</strong><span>Unika zoner</span></div>
+                </div>
+                <h3 id="recent-assists-heading">Senaste assists</h3>
+                <div id="assist-list" class="assist-list" aria-live="polite">
+                    <p class="assist-empty">Läser assist-historik...</p>
+                </div>
+            </section>
+        </div>
     </section>
-
-<section class="card" id="untaken-import-card">
-    <h2>Avancerad zonimport</h2>
-    <p class="muted">För test/avancerad användning. Klistra in källan från Turfas Untaken Map för en region. TurfRadar matchar otagna zoner mot den lokala zonbasen och räknar fram historiskt tagna zoner.</p>
-    <div class="untaken-flow">
-        <p><strong>Enklast:</strong> öppna rätt Untaken-karta på Turfa och exportera ett TurfRadar-underlag.</p>
-        <p><a id="turfa-region-link" href="https://turfa.nu/map/untaken/127" target="_blank" rel="noopener noreferrer">Öppna Västerbotten Untaken Map på Turfa ↗</a></p>
-        <p class="muted">Skapa ett bokmärke med namnet <strong>Exportera till TurfRadar</strong> och använd adressen nedan. Klicka bokmärket när Untaken-kartan är öppen.</p>
-        <textarea id="bookmarklet-code" rows="3" readonly></textarea>
-        <button type="button" id="copy-bookmarklet">Kopiera bookmarklet</button>
-        <label for="untaken-file"><strong>Ladda upp Turfa-export</strong></label>
-        <input id="untaken-file" type="file" accept="application/json,.json">
-        <div id="file-message" class="status-text" aria-live="polite"></div>
-    </div>
-    <details class="advanced-paste">
-        <summary>Avancerat: klistra in MapConfig/sidkälla</summary>
-        <label for="untaken-data"><strong>Turfa Untaken Map</strong></label>
-    <textarea id="untaken-data" rows="8" placeholder="Klistra in sidkällan eller texten som innehåller window.MapConfig här"></textarea>
-    </details>
-    <div class="button-row">
-        <button type="button" id="preview-untaken">Analysera</button>
-        <button type="button" id="import-untaken" disabled>Importera tagna zoner</button>
-    </div>
-    <div id="untaken-result" class="status-text" aria-live="polite"></div>
-</section>
 
 </main>
 <script src="/turfradar/import.js" defer></script>

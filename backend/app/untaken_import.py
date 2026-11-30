@@ -17,10 +17,21 @@ class UntakenPreviewRequest(BaseModel):
 def _preview(cur, region_id: int, points: list[UntakenPoint]):
     cur.execute(
         """
-        SELECT region_name, country, COUNT(*) AS zone_count
+        SELECT
+            region_name,
+            COALESCE(
+                NULLIF(BTRIM(country), ''),
+                NULLIF(BTRIM(region_name), '')
+            ) AS country,
+            COUNT(*) AS zone_count
         FROM zones
         WHERE region_id = %s
-        GROUP BY region_name, country
+        GROUP BY
+            region_name,
+            COALESCE(
+                NULLIF(BTRIM(country), ''),
+                NULLIF(BTRIM(region_name), '')
+            )
         """,
         (region_id,),
     )

@@ -86,11 +86,21 @@ h1 { margin: 0; font-size: 1.45rem; }
 .radar-summary strong { color: var(--accent); font-size: 1.35rem; }
 .summary-divider { margin: 0 4px; }
 .player-list { display: grid; gap: 10px; }
+.untaken-list { display: grid; gap: 10px; margin-top: 12px; }
+.untaken-heading { margin: 0 2px -2px; }
 .player-card { overflow: hidden; padding: 0; }
 .player-header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
 .player-name { min-width: 0; overflow-wrap: anywhere; font-size: 1.08rem; font-weight: 800; }
 .player-zone-count { color: var(--text-muted); font-size: .85rem; white-space: nowrap; }
 .player-zones { display: grid; }
+.zone-details { display: grid; gap: 6px; min-width: 0; }
+.zone-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.ftt-badge { padding: 2px 6px; border: 1px solid rgba(255, 133, 133, .45); border-radius: 999px; background: rgba(255, 133, 133, .12); color: var(--danger); font-size: .65rem; font-weight: 800; line-height: 1.3; }
+.zone-scopes { display: flex; flex-wrap: wrap; }
+.scope-tag + .scope-tag::before { content: "·"; padding: 0 6px; color: var(--text-muted); }
+.scope-tag { font-size: .72rem; line-height: 1.4; }
+.scope-tag.taken { color: var(--success); }
+.scope-tag.untaken { color: var(--danger); }
 .zone-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 11px 14px; }
 .zone-row + .zone-row { border-top: 1px solid rgba(30, 51, 73, .7); }
 .zone-name { min-width: 0; overflow-wrap: anywhere; font-weight: 650; }

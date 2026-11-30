@@ -59,6 +59,18 @@
                 </div>
             </section>
 
+            <section class="card controls" aria-labelledby="radar-target-heading">
+                <h2 id="radar-target-heading" class="settings-label">Jag letar efter</h2>
+                <label class="toggle-row" for="radar-unique-players">
+                    <span><strong>Unika turfare</strong><small>Turfare du inte tidigare tagit en zon från</small></span>
+                    <input type="checkbox" id="radar-unique-players">
+                </label>
+                <label class="toggle-row" for="radar-untaken-zones">
+                    <span><strong>Otagna zoner</strong><small>Importerad zonhistorik ger bättre träffsäkerhet</small></span>
+                    <input type="checkbox" id="radar-untaken-zones">
+                </label>
+            </section>
+
             <section class="card controls" aria-label="Radarinställningar">
                 <label class="toggle-row" for="radar-enabled">
                     <span><strong>Radar</strong><small>Bevakning och framtida notiser</small></span>
@@ -78,10 +90,10 @@
             </section>
         </section>
 
-        <section class="radar-summary" aria-label="Radarresultat">
+        <section id="radar-summary" class="radar-summary" aria-label="Radarresultat">
             <strong id="player-count">-</strong>
             <span id="player-label">unika turfare</span>
-            <span class="summary-divider" aria-hidden="true">·</span>
+            <span id="summary-divider" class="summary-divider" aria-hidden="true">·</span>
             <strong id="zone-count">-</strong>
             <span id="zone-label">zoner</span>
         </section>
@@ -91,6 +103,7 @@
             <div id="zones" class="player-list" aria-live="polite">
                 <div class="card empty">Laddar radar...</div>
             </div>
+            <section id="untaken-zones" class="untaken-list" aria-label="Otagna zoner"></section>
         </section>
     </div>
 </main>

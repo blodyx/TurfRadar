@@ -5,10 +5,33 @@ const state = { pages: 0, rows: new Map() };
 const el = {};
 const DATE_RE = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/;
 const INT_RE = /^[−-]?\d[\d\s]*$/;
+const HISTORY_SECTIONS = [
+    { buttonId: "toggle-tvt", panelId: "tvt-panel", storageKey: "turfradar-history-tvt-visible" },
+    { buttonId: "toggle-untaken", panelId: "untaken-panel", storageKey: "turfradar-history-untaken-visible" },
+    { buttonId: "toggle-assist", panelId: "assist-panel", storageKey: "turfradar-history-assist-visible" },
+];
 
 function cacheElements() {
-    for (const id of ["current-status","turfa-data","add-page","clear-import","parse-message","page-count","row-count","taken-count","take-total","preview-note","preview-body","import-data","import-message","unresolved-details","unresolved-list"]) {
+    for (const id of ["toggle-tvt","tvt-panel","toggle-untaken","untaken-panel","toggle-assist","assist-panel","load-geography-history","geography-load-message","current-status","assist-total","assist-unique-turfers","assist-unique-zones","assist-list","turfa-data","add-page","clear-import","parse-message","page-count","row-count","taken-count","take-total","preview-note","preview-body","import-data","import-message","unresolved-details","unresolved-list"]) {
         el[id] = document.getElementById(id);
+    }
+}
+
+function setHistorySectionVisible(section, visible) {
+    const button = el[section.buttonId];
+    el[section.panelId].hidden = !visible;
+    button.setAttribute("aria-expanded", String(visible));
+    button.querySelector(".history-toggle-label").textContent = visible ? "Dölj" : "Visa";
+    localStorage.setItem(section.storageKey, String(visible));
+}
+
+function setupHistorySections() {
+    for (const section of HISTORY_SECTIONS) {
+        const button = el[section.buttonId];
+        setHistorySectionVisible(section, localStorage.getItem(section.storageKey) === "true");
+        button.addEventListener("click", () => {
+            setHistorySectionVisible(section, el[section.panelId].hidden);
+        });
     }
 }
 
@@ -20,6 +43,7 @@ function parseInteger(value) {
 function normalizeLines(text) {
     return text
         .replace(/\r/g, "")
+        .replace(/\t/g, "\n")
         .split("\n")
         .map(line => line.replace(/\u00a0/g, " ").trim())
         .filter(Boolean);
@@ -94,9 +118,53 @@ async function requestJson(url, options = {}) {
     return data;
 }
 
+function formatAssistDate(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "Okänd tid";
+    return date.toLocaleString("sv-SE", {
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+    });
+}
+
+function renderAssistHistory(assistHistory) {
+    const summary = assistHistory.summary;
+    const formatCount = value => Number(value || 0).toLocaleString("sv-SE");
+    el["assist-total"].textContent = formatCount(summary.totalAssists);
+    el["assist-unique-turfers"].textContent = formatCount(summary.uniqueAssistedTurfers);
+    el["assist-unique-zones"].textContent = formatCount(summary.uniqueAssistZones);
+    el["assist-list"].replaceChildren();
+
+    if (!assistHistory.recentAssists.length) {
+        const empty = document.createElement("p");
+        empty.className = "assist-empty";
+        empty.textContent = "Inga assists har observerats ännu.";
+        el["assist-list"].appendChild(empty);
+        return;
+    }
+
+    for (const assist of assistHistory.recentAssists) {
+        const item = document.createElement("article");
+        item.className = "assist-row";
+
+        const title = document.createElement("strong");
+        title.textContent = `Assisterade ${assist.assistedTurferName || `Turfare ${assist.assistedTurferId}`}`;
+        item.appendChild(title);
+
+        const detail = document.createElement("p");
+        detail.textContent = `${assist.zoneName || `Zon ${assist.zoneId}`} · ${formatAssistDate(assist.assistedAt)}`;
+        item.appendChild(detail);
+
+        el["assist-list"].appendChild(item);
+    }
+}
+
 async function loadStatus() {
     try {
         const status = await requestJson(`${API_BASE}/import/turfa/status`);
+        renderAssistHistory(status.assists);
         if (status.importedPlayers > 0) {
             const when = status.lastImportedAt ? new Date(status.lastImportedAt).toLocaleString("sv-SE") : "okänd tid";
             el["current-status"].classList.add("success");
@@ -110,6 +178,7 @@ async function loadStatus() {
             return;
         }
         el["current-status"].textContent = "Kunde inte läsa importstatus.";
+        el["assist-list"].textContent = "Kunde inte läsa assist-historik.";
     }
 }
 
@@ -184,164 +253,43 @@ async function importData() {
     }
 }
 
+async function loadGeographyHistory() {
+    const button = el["load-geography-history"];
+    button.disabled = true;
+    el["geography-load-message"].className = "message";
+    el["geography-load-message"].textContent = "Laddar historik...";
+
+    try {
+        const result = await requestJson(
+            `${API_BASE}/import/geography/load`,
+            { method: "POST" }
+        );
+        const unmatched = result.unmatchedZones > 0
+            ? ` ${result.unmatchedZones.toLocaleString("sv-SE")} zoner kunde inte matchas lokalt.`
+            : "";
+        el["geography-load-message"].className = "message success";
+        el["geography-load-message"].textContent =
+            `Klart för ${result.turfName}: ${result.matchedZones.toLocaleString("sv-SE")} zoner, ` +
+            `${result.importedRegions.toLocaleString("sv-SE")} regioner och ` +
+            `${result.importedCountries.toLocaleString("sv-SE")} länder importerade.${unmatched}`;
+    } catch (error) {
+        el["geography-load-message"].className = "message error";
+        el["geography-load-message"].textContent =
+            `Det gick inte att ladda historiken: ${error.message}`;
+    } finally {
+        button.disabled = false;
+    }
+}
+
 function initialize() {
     cacheElements();
+    setupHistorySections();
     el["add-page"].addEventListener("click", addPage);
     el["clear-import"].addEventListener("click", clearImport);
     el["import-data"].addEventListener("click", importData);
+    el["load-geography-history"].addEventListener("click", loadGeographyHistory);
     render();
     loadStatus();
 }
 
 document.addEventListener("DOMContentLoaded", initialize);
-
-
-// -----------------------------------------------------------------------------
-// Advanced Untaken Map import
-// -----------------------------------------------------------------------------
-let untakenPayload = null;
-
-function parseUntakenMapSource(text) {
-    const regionMatch = text.match(/["']?region["']?\s*:\s*["']?(\d+)["']?/i);
-    if (!regionMatch) throw new Error("Kunde inte hitta region-ID i MapConfig.");
-
-    // MapConfig contains GeoJSON Point features. Extract coordinates and the
-    // optional name without depending on the rest of Turfa's page markup.
-    const points = [];
-    const featureRe = /\{[^{}]*?"(?:name|Name)"\s*:\s*"([^"]*)"[^{}]*?"coordinates"\s*:\s*\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\][^{}]*?\}/gsi;
-    let match;
-    while ((match = featureRe.exec(text)) !== null) {
-        points.push({
-            name: match[1],
-            longitude: Number(match[2]),
-            latitude: Number(match[3])
-        });
-    }
-
-    // Fallback for sources where coordinates occur before properties/name.
-    if (!points.length) {
-        const coordRe = /"coordinates"\s*:\s*\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\]/gi;
-        while ((match = coordRe.exec(text)) !== null) {
-            points.push({
-                name: null,
-                longitude: Number(match[1]),
-                latitude: Number(match[2])
-            });
-        }
-    }
-
-    if (!points.length) throw new Error("Kunde inte hitta några otagna zoner i filen.");
-    if (points.length > 10000) throw new Error("Filen innehåller fler än 10 000 zonpunkter.");
-
-    return { regionId: Number(regionMatch[1]), points };
-}
-
-function setupUntakenImport() {
-    const dataEl = document.getElementById("untaken-data");
-    const previewBtn = document.getElementById("preview-untaken");
-    const importBtn = document.getElementById("import-untaken");
-    const resultEl = document.getElementById("untaken-result");
-    if (!dataEl || !previewBtn || !importBtn || !resultEl) return;
-
-    previewBtn.addEventListener("click", async () => {
-        importBtn.disabled = true;
-        untakenPayload = null;
-        try {
-            const payload = dataEl.dataset.canonical
-                ? JSON.parse(dataEl.dataset.canonical)
-                : parseUntakenMapSource(dataEl.value);
-            resultEl.textContent = `Analyserar ${payload.points.length.toLocaleString("sv-SE")} otagna zoner...`;
-            const response = await fetch(`${API_BASE}/import/untaken/preview`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload)
-            });
-            const result = await response.json();
-            if (!response.ok) throw new Error(result.detail || `HTTP ${response.status}`);
-
-            const percent = (result.matchRate * 100).toLocaleString("sv-SE", { maximumFractionDigits: 2 });
-            resultEl.textContent = `${result.regionName}: ${result.totalZones.toLocaleString("sv-SE")} zoner totalt · ${result.submittedUntaken.toLocaleString("sv-SE")} otagna · ${result.matchedUntaken.toLocaleString("sv-SE")} matchade (${percent} %) · ${result.takenZones.toLocaleString("sv-SE")} tagna zoner beräknade.`;
-
-            if (result.unresolved?.length) {
-                resultEl.textContent += ` Omatchade (${result.submittedUntaken - result.matchedUntaken}): ${result.unresolved.join(", ")}.`;
-            }
-
-            if (result.canImport) {
-                untakenPayload = payload;
-                importBtn.disabled = false;
-            } else {
-                resultEl.textContent += " Import stoppad tills alla otagna zoner är matchade.";
-            }
-        } catch (error) {
-            resultEl.textContent = error.message;
-        }
-    });
-
-    importBtn.addEventListener("click", async () => {
-        if (!untakenPayload) return;
-        importBtn.disabled = true;
-        resultEl.textContent = "Importerar historiskt tagna zoner...";
-        try {
-            const response = await fetch(`${API_BASE}/import/untaken`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(untakenPayload)
-            });
-            const result = await response.json();
-            if (!response.ok) throw new Error(result.detail || `HTTP ${response.status}`);
-            resultEl.textContent = `Klart: ${result.importedZones.toLocaleString("sv-SE")} tagna zoner importerades för ${result.regionName}.`;
-        } catch (error) {
-            resultEl.textContent = error.message;
-            importBtn.disabled = false;
-        }
-    });
-}
-
-document.addEventListener("DOMContentLoaded", setupUntakenImport);
-
-
-function canonicalUntakenToPayload(exportData) {
-    if (!exportData || exportData.version !== 1) throw new Error("Okänd TurfRadar-exportversion.");
-    if (exportData.type !== "untaken") throw new Error("Filen är inte en Untaken-export.");
-    const regionId = Number(exportData.regionId);
-    if (!Number.isInteger(regionId) || regionId <= 0) throw new Error("Filen saknar giltigt region-ID.");
-    const features = exportData?.geojson?.features;
-    if (exportData?.geojson?.type !== "FeatureCollection" || !Array.isArray(features)) throw new Error("Filen saknar giltig GeoJSON-data.");
-    const points = features.map(feature => {
-        const c = feature?.geometry?.coordinates;
-        if (feature?.geometry?.type !== "Point" || !Array.isArray(c) || c.length < 2) return null;
-        const longitude = Number(c[0]); const latitude = Number(c[1]);
-        if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) return null;
-        return { name: feature?.properties?.title || feature?.properties?.name || null, longitude, latitude };
-    }).filter(Boolean);
-    if (!points.length) throw new Error("Exporten innehåller inga giltiga zonpunkter.");
-    if (points.length > 10000) throw new Error("Exporten innehåller fler än 10 000 zoner.");
-    return { turfUserId: Number(exportData.turfUserId), regionId, points };
-}
-
-function buildBookmarklet() {
-    const code = `(function(){try{const c=window.MapConfig;if(!c||c.type!=="untaken"||!c.auth?.authenticated||!c.data?.sources?.untaken?.data)throw new Error("Öppna en inloggad Turfa Untaken Map först");const d={version:1,turfUserId:Number(c.auth.user_id),regionId:Number(c.data.region),type:"untaken",geojson:c.data.sources.untaken.data};const b=new Blob([JSON.stringify(d)],{type:"application/json"});const u=URL.createObjectURL(b);const a=document.createElement("a");a.href=u;a.download="turfradar-untaken-"+d.regionId+".json";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);}catch(e){alert("TurfRadar: "+e.message);}})();`;
-    return `javascript:${code}`;
-}
-
-function setupUntakenFileImport() {
-    const fileInput=document.getElementById("untaken-file"), fileMessage=document.getElementById("file-message"), dataEl=document.getElementById("untaken-data"), bookmarkletEl=document.getElementById("bookmarklet-code"), copyButton=document.getElementById("copy-bookmarklet"), turfaLink=document.getElementById("turfa-region-link");
-    if(!fileInput||!dataEl||!bookmarkletEl||!copyButton||!turfaLink)return;
-    bookmarkletEl.value=buildBookmarklet();
-    copyButton.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(bookmarkletEl.value);copyButton.textContent="Kopierad";setTimeout(()=>copyButton.textContent="Kopiera bookmarklet",1500);}catch{bookmarkletEl.select();}});
-    fileInput.addEventListener("change",async()=>{
-        const file=fileInput.files?.[0]; if(!file)return;
-        try{
-            const exportData=JSON.parse(await file.text()); const canonical=canonicalUntakenToPayload(exportData);
-            const r=await fetch(`${API_BASE}/auth/me`); const me=await r.json(); if(!r.ok)throw new Error(me.detail||"Du måste vara inloggad i TurfRadar.");
-            const candidates=[me.turfUserId,me.turf_user_id,me?.user?.turfUserId,me?.user?.turf_user_id].map(Number).filter(Number.isFinite);
-            if(candidates.length && !candidates.includes(canonical.turfUserId)) throw new Error(`Exporten tillhör Turf-ID ${canonical.turfUserId}, men den inloggade TurfRadar-användaren har ett annat Turf-ID.`);
-            dataEl.dataset.canonical=JSON.stringify({regionId:canonical.regionId,points:canonical.points});
-            turfaLink.href=`https://turfa.nu/map/untaken/${canonical.regionId}`;
-            turfaLink.textContent=`Öppna region ${canonical.regionId} Untaken Map på Turfa ↗`;
-            fileMessage.textContent=`${file.name}: ${canonical.points.length.toLocaleString("sv-SE")} otagna zoner · Turf-ID ${canonical.turfUserId} · region ${canonical.regionId}. Klicka Analysera.`;
-        }catch(error){dataEl.dataset.canonical="";fileMessage.textContent=error.message;}
-    });
-}
-
-document.addEventListener("DOMContentLoaded", setupUntakenFileImport);

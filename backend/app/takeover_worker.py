@@ -31,11 +31,10 @@ def upsert_zone(cur, event):
     latitude = zone["latitude"]
     total_takeovers = zone.get("totalTakeovers")
 
-    is_ftt_candidate = (
-        event_type == "zone"
-        and total_takeovers == 0
-        and owner is None
-    )
+    if event_type == "takeover" and (total_takeovers is None or total_takeovers <= 0):
+        total_takeovers = 1
+
+    is_ftt_candidate = total_takeovers == 0
 
     cur.execute(
         """
@@ -230,6 +229,10 @@ def record_taken_geography(cur, event):
     region_id = region.get("id")
     region_name = region.get("name")
     country = region.get("country")
+    if isinstance(country, str):
+        country = country.strip() or None
+    if country is None and isinstance(region_name, str):
+        country = region_name.strip() or None
 
     cur.execute(
         """
@@ -295,6 +298,99 @@ def record_taken_geography(cur, event):
             """,
             (user_id, country, event_time, event_time),
         )
+
+
+def record_assists(cur, event):
+    if not isinstance(event, dict) or event.get("type") != "takeover":
+        return
+
+    assists = event.get("assists")
+    if not isinstance(assists, list) or not assists:
+        return
+
+    zone = event.get("zone")
+    if not isinstance(zone, dict):
+        return
+
+    current_owner = zone.get("currentOwner")
+    if not isinstance(current_owner, dict) or not current_owner:
+        current_owner = event.get("currentOwner")
+    if not isinstance(current_owner, dict):
+        return
+
+    try:
+        zone_id = int(zone.get("id"))
+        assisted_turfer_id = int(current_owner.get("id"))
+        assisted_at = datetime.fromisoformat(event.get("time"))
+    except (TypeError, ValueError):
+        return
+
+    if zone_id <= 0 or assisted_turfer_id <= 0:
+        return
+
+    cur.execute(
+        "SELECT id FROM zones WHERE id = %s",
+        (zone_id,),
+    )
+    if not cur.fetchone():
+        return
+
+    assistant_ids = set()
+    for assist in assists:
+        if not isinstance(assist, dict):
+            continue
+        try:
+            assistant_id = int(assist.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if assistant_id > 0:
+            assistant_ids.add(assistant_id)
+
+    if not assistant_ids:
+        return
+
+    cur.execute(
+        """
+        SELECT id
+        FROM users
+        WHERE turf_user_id = ANY(%s)
+        """,
+        (list(assistant_ids),),
+    )
+
+    assisted_turfer_name = current_owner.get("name")
+    if not isinstance(assisted_turfer_name, str) or not assisted_turfer_name.strip():
+        assisted_turfer_name = None
+
+    for user in cur.fetchall():
+        cur.execute(
+            """
+            INSERT INTO user_assists (
+                user_id,
+                zone_id,
+                assisted_turfer_id,
+                assisted_turfer_name,
+                assisted_at,
+                source
+            )
+            VALUES (%s, %s, %s, %s, %s, 'observed')
+            ON CONFLICT (
+                user_id,
+                zone_id,
+                assisted_turfer_id,
+                assisted_at
+            )
+            DO NOTHING
+            """,
+            (
+                user[0],
+                zone_id,
+                assisted_turfer_id,
+                assisted_turfer_name,
+                assisted_at,
+            ),
+        )
+
 
 def get_last_feed_time(cur):
     cur.execute(
@@ -383,6 +479,7 @@ def main():
                     takeover_events += 1
                     record_taken_player(cur, event)
                     record_taken_geography(cur, event)
+                    record_assists(cur, event)
                 else:
                     zone_events += 1
 

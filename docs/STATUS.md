@@ -23,6 +23,7 @@ Working and verified:
 - Turfa taken-player import.
 - Taken geography tracking in `user_taken_zones`, `user_taken_regions` and `user_taken_countries`.
 - Untaken-zone import that derives taken zones from complete regional zone sets.
+- Live assist collection from the Turf takeover feed for registered TurfRadar users.
 - Admin API extracted to `backend/app/admin.py` and live `/api/admin/status` verified with HTTP 200.
 - Admin view shows imported player history, taken zones, regions, countries and push counts.
 
@@ -57,6 +58,10 @@ TurfRadar now separates historical sources instead of treating all history as on
 - `user_taken_countries`: countries known to have been taken.
 
 Untaken-zone imports are conservative. Every submitted Turfa untaken zone must resolve before import is allowed. Exact zone name within the selected region is the primary key; geographic matching within 8 m is fallback.
+
+## Assists
+
+Assist events are collected from the Turf takeover feed from activation onward and stored only for registered TurfRadar users. Historical assist backfill is not implemented, so this is not a complete lifetime history. Assist push notifications are not part of V1.
 
 Västernorrland originally matched 1 374 of 1 379 untaken zones. Five zones missed the 8 m geographic test although exact names existed in the correct region. After name+region became primary matching, the import reached 100% and stored 244 taken zones.
 

@@ -45,10 +45,12 @@ ALLOWED_RADII = {
 # Request models
 # ---------------------------------------------------------------------------
 
-
 class RadarSettings(BaseModel):
     radiusM: int | None = None
     radarEnabled: bool | None = None
+    radarMode: str | None = None
+    radarUniquePlayers: bool | None = None
+    radarUntakenZones: bool | None = None
 
 
 class PushKeys(BaseModel):
@@ -182,6 +184,8 @@ def get_connection():
         password=os.environ["POSTGRES_PASSWORD"],
         row_factory=dict_row,
     )
+
+register_admin_routes(app, get_connection, get_current_user)
 
 
 def get_vapid_public_key():
@@ -611,6 +615,9 @@ def radar(request: Request):
                     turf_name,
                     radius_m,
                     radar_enabled,
+                    radar_mode,
+                    radar_unique_players,
+                    radar_untaken_zones,
                     latitude,
                     longitude,
                     position_updated_at,
@@ -642,76 +649,148 @@ def radar(request: Request):
                     detail="No known position",
                 )
 
-            cur.execute(
-                """
-                SELECT
-                    z.id,
-                    z.name,
-                    z.current_owner_id,
-                    z.current_owner_name,
-                    z.region_id,
-                    z.region_name,
+            zones = []
+            if user["radar_unique_players"]:
+                cur.execute(
+                    """
+                    SELECT
+                        z.id,
+                        z.name,
+                        z.current_owner_id,
+                        z.current_owner_name,
+                        z.region_id,
+                        z.region_name,
 
-                    ROUND(
-                        ST_Distance(
-                            z.location,
-                            u.location
-                        )
-                    )::INTEGER AS distance_m
+                        ROUND(
+                            ST_Distance(
+                                z.location,
+                                u.location
+                            )
+                        )::INTEGER AS distance_m
 
-                FROM zones z
+                    FROM zones z
 
-                JOIN users u
-                    ON u.id = %s
+                    JOIN users u
+                        ON u.id = %s
 
-                LEFT JOIN user_taken_players utp
-                    ON utp.user_id = u.id
-                    AND utp.opponent_turf_id =
-                        z.current_owner_id
-
-                LEFT JOIN turfa_taken_players ttp
-                    ON ttp.user_id = u.id
-                    AND (
-                        ttp.opponent_turf_id =
+                    LEFT JOIN user_taken_players utp
+                        ON utp.user_id = u.id
+                        AND utp.opponent_turf_id =
                             z.current_owner_id
 
-                        OR (
-                            ttp.opponent_turf_id IS NULL
-                            AND
-                            ttp.opponent_name_normalized =
-                                LOWER(
-                                    z.current_owner_name
-                                )
+                    LEFT JOIN turfa_taken_players ttp
+                        ON ttp.user_id = u.id
+                        AND (
+                            ttp.opponent_turf_id =
+                                z.current_owner_id
+
+                            OR (
+                                ttp.opponent_turf_id IS NULL
+                                AND
+                                ttp.opponent_name_normalized =
+                                    LOWER(
+                                        z.current_owner_name
+                                    )
+                            )
                         )
-                    )
 
-                WHERE
-                    u.location IS NOT NULL
+                    WHERE
+                        u.location IS NOT NULL
 
-                    AND z.current_owner_id
-                        IS NOT NULL
+                        AND z.current_owner_id
+                            IS NOT NULL
 
-                    AND z.current_owner_id
-                        <> u.turf_user_id
+                        AND z.current_owner_id
+                            <> u.turf_user_id
 
-                    AND utp.opponent_turf_id
-                        IS NULL
+                        AND utp.opponent_turf_id
+                            IS NULL
 
-                    AND ttp.id
-                        IS NULL
+                        AND ttp.id
+                            IS NULL
 
-                    AND ST_DWithin(
-                        z.location,
-                        u.location,
-                        u.radius_m
-                    )
+                        AND ST_DWithin(
+                            z.location,
+                            u.location,
+                            u.radius_m
+                        )
 
-                ORDER BY distance_m
-                """,
-                (user["id"],),
-            )
+                    ORDER BY distance_m
+                    """,
+                    (user["id"],),
+                )
 
-            zones = cur.fetchall()
+                zones = cur.fetchall()
+
+            untaken_zones = []
+            if user["radar_untaken_zones"]:
+                cur.execute(
+                    """
+                    SELECT
+                        z.id,
+                        z.name,
+                        z.is_ftt_candidate,
+                        z.area_name,
+                        z.region_name,
+                        z.country,
+                        COALESCE(
+                            NULLIF(BTRIM(z.country), ''),
+                            NULLIF(BTRIM(z.region_name), '')
+                        ) AS effective_country,
+                        EXISTS (
+                            SELECT 1
+                            FROM user_taken_zones utz
+                            JOIN zones taken_zone
+                                ON taken_zone.id = utz.zone_id
+                            WHERE utz.user_id = u.id
+                              AND taken_zone.area_id = z.area_id
+                        ) AS area_taken,
+                        EXISTS (
+                            SELECT 1
+                            FROM user_taken_regions utr
+                            WHERE utr.user_id = u.id
+                              AND utr.region_id = z.region_id
+                        ) AS region_taken,
+                        EXISTS (
+                            SELECT 1
+                            FROM user_taken_countries utc
+                            WHERE utc.user_id = u.id
+                              AND utc.country = COALESCE(
+                                  NULLIF(BTRIM(z.country), ''),
+                                  NULLIF(BTRIM(z.region_name), '')
+                              )
+                        ) AS country_taken,
+                        z.current_owner_id,
+                        z.current_owner_name,
+                        ROUND(
+                            ST_Distance(
+                                z.location,
+                                u.location
+                            )
+                        )::INTEGER AS distance_m
+                    FROM zones z
+                    JOIN users u
+                        ON u.id = %s
+                    WHERE
+                        u.location IS NOT NULL
+                        AND ST_DWithin(
+                            z.location,
+                            u.location,
+                            u.radius_m
+                        )
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM user_taken_zones utz
+                            WHERE utz.user_id = u.id
+                              AND utz.zone_id = z.id
+                        )
+                    ORDER BY distance_m
+                    LIMIT 50
+                    """,
+                    (user["id"],),
+                )
+
+                untaken_zones = cur.fetchall()
 
     return {
         "user": {
@@ -726,6 +805,15 @@ def radar(request: Request):
 
             "radarEnabled":
                 user["radar_enabled"],
+
+            "radarMode":
+                user["radar_mode"],
+
+            "radarUniquePlayers":
+                user["radar_unique_players"],
+
+            "radarUntakenZones":
+                user["radar_untaken_zones"],
 
             "latitude":
                 user["latitude"],
@@ -745,6 +833,7 @@ def radar(request: Request):
         },
 
         "zones": zones[:20],
+        "untakenZones": untaken_zones,
     }
 
 
@@ -762,6 +851,9 @@ def update_settings(
     if (
         settings.radiusM is None
         and settings.radarEnabled is None
+        and settings.radarMode is None
+        and settings.radarUniquePlayers is None
+        and settings.radarUntakenZones is None
     ):
         raise HTTPException(
             status_code=400,
@@ -775,6 +867,15 @@ def update_settings(
         raise HTTPException(
             status_code=400,
             detail="Invalid radar radius",
+        )
+
+    if (
+        settings.radarMode is not None
+        and settings.radarMode not in {"radius", "auto"}
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid radar mode",
         )
 
     with get_connection() as conn:
@@ -791,15 +892,33 @@ def update_settings(
                         %(radar_enabled)s,
                         radar_enabled
                     ),
+                    radar_mode = COALESCE(
+                        %(radar_mode)s,
+                        radar_mode
+                    ),
+                    radar_unique_players = COALESCE(
+                        %(radar_unique_players)s,
+                        radar_unique_players
+                    ),
+                    radar_untaken_zones = COALESCE(
+                        %(radar_untaken_zones)s,
+                        radar_untaken_zones
+                    ),
                     updated_at = NOW()
                 WHERE id = %(user_id)s
                 RETURNING
                     radius_m,
-                    radar_enabled
+                    radar_enabled,
+                    radar_mode,
+                    radar_unique_players,
+                    radar_untaken_zones
                 """,
                 {
                     "radius_m": settings.radiusM,
                     "radar_enabled": settings.radarEnabled,
+                    "radar_mode": settings.radarMode,
+                    "radar_unique_players": settings.radarUniquePlayers,
+                    "radar_untaken_zones": settings.radarUntakenZones,
                     "user_id": current_user["user_id"],
                 },
             )
@@ -815,13 +934,12 @@ def update_settings(
     return {
         "radiusM": row["radius_m"],
         "radarEnabled": row["radar_enabled"],
+        "radarMode": row["radar_mode"],
+        "radarUniquePlayers": row["radar_unique_players"],
+        "radarUntakenZones": row["radar_untaken_zones"],
     }
 
-register_admin_routes(
-    app,
-    get_connection,
-    get_current_user,
-)
+
 
 # ---------------------------------------------------------------------------
 # Push
