@@ -1,4 +1,16 @@
 const fmt = new Intl.NumberFormat("sv-SE");
+const nameCollator = new Intl.Collator("sv-SE", { sensitivity: "accent" });
+const tableNames = [
+    "zones", "users", "user_auth", "user_sessions", "auth_challenges",
+    "auth_tokens", "push_subscriptions", "system_state", "user_medals",
+    "user_taken_players", "user_taken_zones", "user_taken_regions",
+    "user_taken_countries", "turfa_taken_players", "user_assists",
+    "radar_player_state", "radar_ftt_state", "radar_untaken_zone_state",
+    "user_assisted_players", "radar_assist_state", "visible_players",
+    "error_logs",
+];
+let users = [];
+let sortState = null;
 
 function age(seconds) {
     if (seconds === null || seconds === undefined) return "aldrig";
@@ -12,12 +24,308 @@ function setText(id, value) {
     document.getElementById(id).textContent = value;
 }
 
-function radarMode(user) {
-    return user.radar_mode === "auto" ? "Auto" : `${fmt.format(user.radius_m)} m`;
+function updateStatus(className, message) {
+    const status = document.getElementById("systemStatus");
+    status.className = `status ${className}`;
+    status.querySelector("span:last-child").textContent = message;
+}
+
+function userSortValue(user, key) {
+    if (key === "mode") {
+        return user.radar_mode === "auto" ? 0 : user.radius_m;
+    }
+    if (key === "seeking") {
+        return Number(user.radar_unique_players) * 2
+            + Number(user.radar_untaken_zones)
+            + Number(user.radar_assists);
+    }
+    return user[key];
+}
+
+function compareUsers(a, b) {
+    const aValue = userSortValue(a, sortState.key);
+    const bValue = userSortValue(b, sortState.key);
+    const aMissing = aValue === null || aValue === undefined;
+    const bMissing = bValue === null || bValue === undefined;
+
+    if (aMissing !== bMissing) return aMissing ? 1 : -1;
+    if (aMissing) return nameCollator.compare(a.turf_name, b.turf_name);
+
+    let comparison;
+    if (typeof aValue === "number" && typeof bValue === "number") {
+        comparison = aValue - bValue;
+    } else if (typeof aValue === "boolean" && typeof bValue === "boolean") {
+        comparison = Number(aValue) - Number(bValue);
+    } else {
+        comparison = nameCollator.compare(String(aValue), String(bValue));
+    }
+
+    if (comparison === 0) {
+        return nameCollator.compare(a.turf_name, b.turf_name);
+    }
+    return sortState.direction === "asc" ? comparison : -comparison;
+}
+
+function updateSortIndicators() {
+    for (const header of document.querySelectorAll("th[data-sort-key]")) {
+        const key = header.dataset.sortKey;
+        const indicator = header.querySelector(".sort-indicator");
+        const active = sortState?.key === key;
+        header.setAttribute(
+            "aria-sort",
+            active
+                ? (sortState.direction === "asc" ? "ascending" : "descending")
+                : "none",
+        );
+        indicator.textContent = active
+            ? (sortState.direction === "asc" ? " ▲" : " ▼")
+            : "";
+    }
+}
+
+function appendTextCell(row, value, className = "") {
+    const cell = document.createElement("td");
+    cell.textContent = value;
+    if (className) cell.className = className;
+    row.appendChild(cell);
+    return cell;
+}
+
+function appendBadge(container, label, style) {
+    const badge = document.createElement("span");
+    badge.className = `badge ${style}`;
+    badge.textContent = label;
+    container.appendChild(badge);
+}
+
+function renderUsers() {
+    const body = document.getElementById("usersTable");
+    const rows = sortState ? [...users].sort(compareUsers) : users;
+    const fragment = document.createDocumentFragment();
+
+    for (const user of rows) {
+        const row = document.createElement("tr");
+        const nameCell = document.createElement("td");
+        const name = document.createElement("strong");
+        name.textContent = user.turf_name;
+        const id = document.createElement("span");
+        id.className = "muted";
+        id.textContent = user.turf_user_id;
+        nameCell.append(name, document.createElement("br"), id);
+        row.appendChild(nameCell);
+
+        const radarCell = document.createElement("td");
+        appendBadge(radarCell, user.radar_enabled ? "På" : "Av", user.radar_enabled ? "on" : "off");
+        row.appendChild(radarCell);
+
+        appendTextCell(
+            row,
+            user.radar_mode === "auto" ? "Auto" : `${fmt.format(user.radius_m)} m`,
+        );
+
+        const seekingCell = document.createElement("td");
+        if (user.radar_unique_players) appendBadge(seekingCell, "UT", "on");
+        if (user.radar_untaken_zones) appendBadge(seekingCell, "Zoner", "on");
+        if (user.radar_assists) appendBadge(seekingCell, "Assist", "on");
+        if (!user.radar_unique_players && !user.radar_untaken_zones && !user.radar_assists) {
+            seekingCell.className = "muted";
+            seekingCell.textContent = "–";
+        }
+        row.appendChild(seekingCell);
+
+        appendTextCell(
+            row,
+            age(user.position_age_seconds),
+            user.position_age_seconds === null ? "muted" : "",
+        );
+        appendTextCell(row, fmt.format(user.taken_players));
+        appendTextCell(row, fmt.format(user.taken_zones));
+        appendTextCell(row, fmt.format(user.taken_regions));
+        appendTextCell(row, fmt.format(user.taken_countries));
+        appendTextCell(
+            row,
+            fmt.format(user.assists),
+            user.assists > 0 ? "" : "muted",
+        );
+        appendTextCell(
+            row,
+            fmt.format(user.push_subscriptions),
+            user.push_subscriptions > 0 ? "" : "muted",
+        );
+        const activity = appendTextCell(
+            row,
+            age(user.last_active_age_seconds),
+            user.last_active_age_seconds === null ? "muted" : "",
+        );
+        if (user.last_active_at) {
+            activity.title = new Date(user.last_active_at).toLocaleString("sv-SE");
+        }
+
+        fragment.appendChild(row);
+    }
+
+    body.replaceChildren(fragment);
+    updateSortIndicators();
+}
+
+function renderWorkers(items) {
+    const container = document.getElementById("workerState");
+    container.replaceChildren();
+
+    const heading = document.createElement("div");
+    heading.className = "worker worker-heading";
+    for (const value of ["Worker / nyckel", "Värde / status", "Ålder"]) {
+        const cell = document.createElement("span");
+        cell.textContent = value;
+        heading.appendChild(cell);
+    }
+    container.appendChild(heading);
+
+    for (const item of items) {
+        const row = document.createElement("div");
+        row.className = "worker";
+        const key = document.createElement("span");
+        key.className = "worker-key";
+        key.textContent = item.key;
+        const value = document.createElement("span");
+        value.className = "worker-value";
+        value.textContent = item.value;
+        const itemAge = document.createElement("span");
+        itemAge.className = "worker-age";
+        itemAge.textContent = age(item.age_seconds);
+        row.append(key, value, itemAge);
+        container.appendChild(row);
+    }
+}
+
+function renderErrors(items) {
+    const container = document.getElementById("errorLogs");
+    container.replaceChildren();
+
+    if (!items.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "Inga fel har registrerats.";
+        container.appendChild(empty);
+        return;
+    }
+
+    for (const item of items) {
+        const row = document.createElement("article");
+        row.className = "error-log";
+
+        const meta = document.createElement("div");
+        meta.className = "error-log-meta";
+        const timestamp = new Date(item.created_at).toLocaleString("sv-SE");
+        const request = item.http_method && item.http_path
+            ? `${item.http_method} ${item.http_path}`
+            : null;
+        const status = item.status_code ? `HTTP ${item.status_code}` : null;
+        meta.textContent = [timestamp, item.source, request, status]
+            .filter(Boolean)
+            .join(" · ");
+
+        const title = document.createElement("strong");
+        title.className = "error-log-title";
+        title.textContent = item.error_type;
+
+        const message = document.createElement("p");
+        message.className = "error-log-message";
+        message.textContent = item.message;
+
+        row.append(meta, title, message);
+        container.appendChild(row);
+    }
+}
+
+function renderAuthFunnel(funnel) {
+    const values = {
+        funnelAttempts: funnel.registration_attempt,
+        funnelFound: funnel.turf_account_found,
+        funnelNotFound: funnel.turf_account_not_found,
+        funnelLookupFailed: funnel.turf_lookup_failed,
+        funnelSent: funnel.magic_link_sent,
+        funnelVerified: funnel.magic_link_verified,
+    };
+    for (const [id, value] of Object.entries(values)) {
+        setText(id, fmt.format(value || 0));
+    }
+}
+
+function renderTables(tables) {
+    const body = document.getElementById("tablesTable");
+    const fragment = document.createDocumentFragment();
+
+    for (const table of tables.filter(item => tableNames.includes(item.table_name))) {
+        const row = document.createElement("tr");
+        appendTextCell(row, table.table_name);
+        appendTextCell(row, fmt.format(table.estimated_rows));
+        appendTextCell(row, table.total_size);
+        fragment.appendChild(row);
+    }
+
+    body.replaceChildren(fragment);
+}
+
+function renderStatus(data) {
+    setText("dbSize", data.database.database_size);
+    setText("zoneCount", fmt.format(data.zones.zones));
+    setText("ownedZones", fmt.format(data.zones.owned_zones));
+    setText("userCount", fmt.format(data.system.users));
+    setText("radarOnUsers", fmt.format(data.system.radar_on_users));
+    setText("autoUsers", fmt.format(data.system.auto_users));
+    setText("pushUsers", fmt.format(data.system.push_users));
+    setText("visiblePlayers", fmt.format(data.radar.visibleUniquePlayers));
+    setText("fttCandidates", fmt.format(data.zones.ftt_candidates));
+
+    const latestTakeover = document.getElementById("latestTakeover");
+    latestTakeover.textContent = age(data.zones.latest_takeover_age_seconds);
+    latestTakeover.title = data.zones.latest_takeover_at
+        ? new Date(data.zones.latest_takeover_at).toLocaleString("sv-SE")
+        : "";
+
+    if (
+        sortState === null
+        && data.users.some(user =>
+            user.last_active_age_seconds !== null
+            && user.last_active_age_seconds !== undefined
+        )
+    ) {
+        sortState = { key: "last_active_age_seconds", direction: "asc" };
+    }
+
+    users = data.users;
+    renderUsers();
+    renderWorkers(data.systemState);
+    renderErrors(data.errors);
+    renderAuthFunnel(data.authFunnel);
+    renderTables(data.tables);
+    updateStatus("ok", "Admin-API svarar");
+    setText("lastRefresh", `Uppdaterad ${new Date().toLocaleTimeString("sv-SE")}`);
+}
+
+function setupSorting() {
+    for (const header of document.querySelectorAll("th[data-sort-key]")) {
+        header.querySelector("button").addEventListener("click", () => {
+            const key = header.dataset.sortKey;
+            if (sortState?.key === key) {
+                sortState.direction = sortState.direction === "asc" ? "desc" : "asc";
+            } else {
+                sortState = {
+                    key,
+                    direction: [
+                        "turf_name",
+                        "position_age_seconds",
+                        "last_active_age_seconds",
+                    ].includes(key) ? "asc" : "desc",
+                };
+            }
+            renderUsers();
+        });
+    }
 }
 
 async function loadStatus() {
-    const status = document.getElementById("systemStatus");
     try {
         const response = await fetch("./api/admin/status", {
             credentials: "include",
@@ -28,62 +336,18 @@ async function loadStatus() {
             return;
         }
         if (response.status === 403) {
-            status.className = "status error";
-            status.innerHTML = '<span class="status-dot"></span><span>Ingen adminbehörighet</span>';
+            updateStatus("warn", "Ingen adminbehörighet");
             return;
         }
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-        const data = await response.json();
-        setText("dbSize", data.database.database_size);
-        setText("zoneCount", fmt.format(data.zones.zones));
-        setText("ownedZones", fmt.format(data.zones.owned_zones));
-        setText("userCount", fmt.format(data.users.length));
-        setText("visiblePlayers", fmt.format(data.radar.visibleUniquePlayers));
-        setText("fttCandidates", fmt.format(data.zones.ftt_candidates));
-
-        document.getElementById("workerState").innerHTML = data.systemState.map(item => `
-            <div class="worker">
-                <span class="worker-key">${item.key}</span>
-                <span class="worker-value">${item.value}<span class="worker-age">${age(item.age_seconds)}</span></span>
-            </div>
-        `).join("");
-
-        document.getElementById("usersTable").innerHTML = data.users.map(user => `
-            <tr>
-                <td><strong>${user.turf_name}</strong><br><span class="muted">${user.turf_user_id}</span></td>
-                <td><span class="badge ${user.radar_enabled ? "on" : "off"}">${user.radar_enabled ? "På" : "Av"}</span></td>
-                <td>${radarMode(user)}</td>
-                <td class="${user.position_age_seconds === null ? "muted" : ""}">${age(user.position_age_seconds)}</td>
-                <td class="${user.imported_players > 0 ? "" : "muted"}">${user.imported_players > 0 ? `${fmt.format(user.imported_players)} spelare` : "Saknas"}</td>
-                <td class="${user.assists > 0 ? "" : "muted"}">${fmt.format(user.assists)}</td>
-                <td>${fmt.format(user.taken_zones)}</td>
-                <td>${fmt.format(user.taken_regions)}</td>
-                <td>${fmt.format(user.taken_countries)}</td>
-                <td class="${user.push_subscriptions > 0 ? "" : "muted"}">${user.push_subscriptions}</td>
-            </tr>
-        `).join("");
-
-        const tableNames = ["zones","users","user_auth","user_sessions","auth_challenges","auth_tokens","push_subscriptions","system_state","user_medals","user_taken_players","user_taken_zones","user_taken_regions","user_taken_countries","turfa_taken_players","user_assists","radar_player_state","radar_ftt_state","radar_untaken_zone_state"];
-        document.getElementById("tablesTable").innerHTML = data.tables
-            .filter(table => tableNames.includes(table.table_name))
-            .map(table => `
-                <tr>
-                    <td>${table.table_name}</td>
-                    <td>${fmt.format(table.estimated_rows)}</td>
-                    <td>${table.total_size}</td>
-                </tr>
-            `).join("");
-
-        status.className = "status ok";
-        status.innerHTML = '<span class="status-dot"></span><span>Online</span>';
-        setText("lastRefresh", `Uppdaterad ${new Date().toLocaleTimeString("sv-SE")}`);
+        renderStatus(await response.json());
     } catch (error) {
         console.error(error);
-        status.className = "status error";
-        status.innerHTML = '<span class="status-dot"></span><span>Fel</span>';
+        updateStatus("error", "Adminstatus kunde inte hämtas");
     }
 }
 
+setupSorting();
 loadStatus();
 setInterval(loadStatus, 30000);

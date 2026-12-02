@@ -5,6 +5,8 @@ import time
 import httpx
 import psycopg
 
+from app.error_logging import record_error
+
 
 FEED_URL = "https://api.turfgame.com/v6/feeds/takeover+zone"
 POLL_INTERVAL_SECONDS = 60
@@ -343,7 +345,7 @@ def record_assists(cur, event):
             assistant_id = int(assist.get("id"))
         except (TypeError, ValueError):
             continue
-        if assistant_id > 0:
+        if assistant_id > 0 and assistant_id != assisted_turfer_id:
             assistant_ids.add(assistant_id)
 
     if not assistant_ids:
@@ -355,7 +357,7 @@ def record_assists(cur, event):
         FROM users
         WHERE turf_user_id = ANY(%s)
         """,
-        (list(assistant_ids),),
+        (sorted(assistant_ids),),
     )
 
     assisted_turfer_name = current_owner.get("name")
@@ -381,6 +383,7 @@ def record_assists(cur, event):
                 assisted_at
             )
             DO NOTHING
+            RETURNING id
             """,
             (
                 user[0],
@@ -388,6 +391,66 @@ def record_assists(cur, event):
                 assisted_turfer_id,
                 assisted_turfer_name,
                 assisted_at,
+            ),
+        )
+        new_event = cur.fetchone() is not None
+
+        cur.execute(
+            """
+            INSERT INTO user_assisted_players (
+                user_id,
+                other_turf_id,
+                other_turf_name,
+                first_assist_at,
+                last_assist_at,
+                assist_count,
+                source
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, 'observed')
+            ON CONFLICT (user_id, other_turf_id)
+            DO UPDATE SET
+                other_turf_name = COALESCE(
+                    EXCLUDED.other_turf_name,
+                    user_assisted_players.other_turf_name
+                ),
+                first_assist_at = CASE
+                    WHEN EXCLUDED.assist_count > 0
+                    THEN LEAST(
+                        COALESCE(
+                            user_assisted_players.first_assist_at,
+                            EXCLUDED.first_assist_at
+                        ),
+                        EXCLUDED.first_assist_at
+                    )
+                    ELSE user_assisted_players.first_assist_at
+                END,
+                last_assist_at = CASE
+                    WHEN EXCLUDED.assist_count > 0
+                    THEN GREATEST(
+                        COALESCE(
+                            user_assisted_players.last_assist_at,
+                            EXCLUDED.last_assist_at
+                        ),
+                        EXCLUDED.last_assist_at
+                    )
+                    ELSE user_assisted_players.last_assist_at
+                END,
+                assist_count = user_assisted_players.assist_count
+                    + EXCLUDED.assist_count,
+                source = CASE
+                    WHEN user_assisted_players.source = 'manual'
+                    THEN 'manual'
+                    ELSE 'observed'
+                END,
+                updated_at = NOW()
+            """,
+            (
+                user[0],
+                assisted_turfer_id,
+                assisted_turfer_name,
+                assisted_at,
+                assisted_at,
+                1 if new_event else 0,
             ),
         )
 
@@ -507,9 +570,6 @@ if __name__ == "__main__":
         try:
             main()
         except Exception as exc:
-            print(
-                f"Worker error: {exc}",
-                flush=True,
-            )
+            record_error(get_connection, "takeover-worker", exc)
 
         time.sleep(POLL_INTERVAL_SECONDS)

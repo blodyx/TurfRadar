@@ -70,10 +70,23 @@
                     <span><strong>Otagna zoner</strong><small>Importerad zonhistorik ger bättre träffsäkerhet</small></span>
                     <input type="checkbox" id="radar-untaken-zones">
                 </label>
+                <label class="toggle-row" for="radar-assists">
+                    <span><strong>Assist</strong><small>Hitta spelare i närheten som du ännu inte har någon registrerad assist med.</small></span>
+                    <input type="checkbox" id="radar-assists">
+                </label>
+                <label class="toggle-row" for="radar-nearest">
+                    <span><strong>Närmaste</strong><small>Visa nästa intressanta möjlighet även när den ligger utanför din valda radie.</small></span>
+                    <input type="checkbox" id="radar-nearest">
+                </label>
             </section>
 
             <section class="card controls" aria-labelledby="push-target-heading">
-                <h2 id="push-target-heading" class="settings-label">Pushnotiser per typ</h2>
+                <h2 id="push-target-heading" class="settings-label">Pushnotiser</h2>
+                <label class="toggle-row" for="push-enabled">
+                    <span><strong>Ta emot pushnotiser</strong><small>Stäng av notiser utan att stänga av radarn.</small></span>
+                    <input type="checkbox" id="push-enabled">
+                </label>
+                <h3 class="settings-label">Notiser per typ</h3>
                 <label class="toggle-row" for="push-unique-players">
                     <span><strong>Unika turfare</strong><small>Notis när en ny unik turfare blir synlig</small></span>
                     <input type="checkbox" id="push-unique-players">
@@ -85,6 +98,10 @@
                 <label class="toggle-row" for="push-untaken-zones">
                     <span><strong>Otagna zoner</strong><small>Samlad notis när nya zoner blir synliga, även FTT</small></span>
                     <input type="checkbox" id="push-untaken-zones">
+                </label>
+                <label class="toggle-row" for="push-assists">
+                    <span><strong>Assist</strong><small>Notis när nya assistmöjligheter blir synliga</small></span>
+                    <input type="checkbox" id="push-assists">
                 </label>
             </section>
 
@@ -113,6 +130,9 @@
             <span id="summary-divider" class="summary-divider" aria-hidden="true">·</span>
             <strong id="zone-count">-</strong>
             <span id="zone-label">zoner</span>
+            <span id="assist-summary-divider" class="summary-divider" aria-hidden="true" hidden>·</span>
+            <strong id="assist-count" hidden>-</strong>
+            <span id="assist-label" hidden>assistmöjligheter</span>
         </section>
 
         <section aria-labelledby="nearest-heading">
@@ -121,9 +141,84 @@
                 <div class="card empty">Laddar radar...</div>
             </div>
             <section id="untaken-zones" class="untaken-list" aria-label="Otagna zoner"></section>
+            <section id="assist-candidates" class="assist-opportunities" aria-label="Assistmöjligheter" hidden></section>
+            <section id="nearest-results" class="nearest-results" aria-label="Närmaste möjligheter" hidden></section>
         </section>
     </div>
 </main>
+<template id="position-onboarding-template">
+    <div class="position-onboarding" aria-hidden="true">
+        <div class="position-onboarding-track">
+            <div class="position-onboarding-scene">
+                <div class="story-phone story-radar-screen">
+                    <div class="story-status"><span>9:41</span><span class="story-status-icons"></span></div>
+                    <div class="story-radar-brand">
+                        <img src="/turfradar/icons/icon-192.png" alt="">
+                        <strong>TurfRadar</strong>
+                    </div>
+                    <div class="story-radar-tabs">
+                        <span>Radar</span><span>Historik</span><span>Hjälp</span><span>Inställningar</span>
+                    </div>
+                    <div class="story-wait-card">
+                        <strong>TurfRadar väntar på din position</strong>
+                        <span>Öppna Turf och se till att du är synlig.</span>
+                    </div>
+                </div>
+            </div>
+            <div class="position-onboarding-scene">
+                <div class="story-phone story-home-screen">
+                    <div class="story-status"><span>9:41</span><span class="story-status-icons"></span></div>
+                    <div class="story-home-apps">
+                        <div class="story-app">
+                            <span class="story-app-icon"><img src="/turfradar/icons/icon-192.png" alt=""></span>
+                            <span>TurfRadar</span>
+                        </div>
+                        <div class="story-app">
+                            <span class="story-app-icon story-turf-icon"><span class="story-turf-person"></span></span>
+                            <span>Turf</span>
+                        </div>
+                    </div>
+                    <div class="story-home-dock"><i></i><i></i><i></i></div>
+                </div>
+            </div>
+            <div class="position-onboarding-scene">
+                <div class="story-phone story-map-screen">
+                    <div class="story-map-land"></div>
+                    <div class="story-map-road story-map-road-one"></div>
+                    <div class="story-map-road story-map-road-two"></div>
+                    <div class="story-map-road story-map-road-three"></div>
+                    <div class="story-map-topbar"><span>11 ✚</span><strong>56462p</strong><span>z 4</span></div>
+                    <span class="story-map-area">Stadsliden</span>
+                    <div class="story-map-dots">
+                        <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                        <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                    </div>
+                    <span class="story-map-place story-map-museum">Västerbottens museum</span>
+                    <span class="story-map-place story-map-university">Umeå universitet</span>
+                    <span class="story-map-player"><i></i></span>
+                    <div class="story-map-controls"><span>−</span><span>+</span></div>
+                    <span class="story-map-credit">Google Maps</span>
+                </div>
+            </div>
+            <div class="position-onboarding-scene">
+                <div class="story-phone story-radar-screen">
+                    <div class="story-status"><span>9:41</span><span class="story-status-icons"></span></div>
+                    <div class="story-radar-brand">
+                        <img src="/turfradar/icons/icon-192.png" alt="">
+                        <strong>TurfRadar</strong>
+                    </div>
+                    <div class="story-radar-tabs">
+                        <span>Radar</span><span>Historik</span><span>Hjälp</span><span>Inställningar</span>
+                    </div>
+                    <div class="story-wait-card">
+                        <strong>TurfRadar väntar på din position</strong>
+                        <span>Öppna Turf och se till att du är synlig.</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</template>
 <script src="/turfradar/app.js" defer></script>
 </body>
 </html>

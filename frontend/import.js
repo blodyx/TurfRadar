@@ -12,7 +12,7 @@ const HISTORY_SECTIONS = [
 ];
 
 function cacheElements() {
-    for (const id of ["toggle-tvt","tvt-panel","toggle-untaken","untaken-panel","toggle-assist","assist-panel","load-geography-history","geography-load-message","current-status","assist-total","assist-unique-turfers","assist-unique-zones","assist-list","turfa-data","add-page","clear-import","parse-message","page-count","row-count","taken-count","take-total","preview-note","preview-body","import-data","import-message","unresolved-details","unresolved-list"]) {
+    for (const id of ["toggle-tvt","tvt-panel","toggle-untaken","untaken-panel","toggle-assist","assist-panel","load-geography-history","geography-load-message","current-status","assist-total","assist-unique-turfers","assist-unique-zones","assist-registered-players","assist-observed-relations","assist-manual-relations","assist-list","assist-names","import-assists","assist-import-message","assist-failed-details","assist-failed-list","assist-bookmarklet","copy-assist-bookmarklet","assist-bookmarklet-message","turfa-data","add-page","clear-import","parse-message","page-count","row-count","taken-count","take-total","preview-note","preview-body","import-data","import-message","unresolved-details","unresolved-list"]) {
         el[id] = document.getElementById(id);
     }
 }
@@ -50,7 +50,7 @@ function normalizeLines(text) {
 }
 
 function looksLikeName(value) {
-    return value && !DATE_RE.test(value) && !INT_RE.test(value) && value.length <= 80;
+    return value && !DATE_RE.test(value) && value.length <= 80;
 }
 
 function parseTurfaPage(text) {
@@ -135,6 +135,9 @@ function renderAssistHistory(assistHistory) {
     el["assist-total"].textContent = formatCount(summary.totalAssists);
     el["assist-unique-turfers"].textContent = formatCount(summary.uniqueAssistedTurfers);
     el["assist-unique-zones"].textContent = formatCount(summary.uniqueAssistZones);
+    el["assist-registered-players"].textContent = formatCount(summary.totalAssistedPlayers);
+    el["assist-observed-relations"].textContent = formatCount(summary.observedRelations);
+    el["assist-manual-relations"].textContent = formatCount(summary.manualRelations);
     el["assist-list"].replaceChildren();
 
     if (!assistHistory.recentAssists.length) {
@@ -179,6 +182,64 @@ async function loadStatus() {
         }
         el["current-status"].textContent = "Kunde inte läsa importstatus.";
         el["assist-list"].textContent = "Kunde inte läsa assist-historik.";
+    }
+}
+
+async function importAssistNames() {
+    const names = el["assist-names"].value
+        .split(/\r?\n/)
+        .map(name => name.trim())
+        .filter(Boolean);
+
+    if (!names.length) {
+        el["assist-import-message"].className = "message error";
+        el["assist-import-message"].textContent = "Skriv eller klistra in minst ett spelarnamn.";
+        return;
+    }
+
+    const button = el["import-assists"];
+    button.disabled = true;
+    el["assist-import-message"].className = "message";
+    el["assist-import-message"].textContent = `Slår upp ${names.length.toLocaleString("sv-SE")} namn...`;
+
+    try {
+        const result = await requestJson(`${API_BASE}/import/assists`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ names }),
+        });
+
+        const details = [];
+        if (result.alreadyKnownCount) {
+            details.push(`${result.alreadyKnownCount.toLocaleString("sv-SE")} fanns redan`);
+        }
+        if (result.failedCount) {
+            details.push(`${result.failedCount.toLocaleString("sv-SE")} kunde inte hittas`);
+        }
+        el["assist-import-message"].className = "message success";
+        el["assist-import-message"].textContent =
+            `${result.addedCount.toLocaleString("sv-SE")} spelare lades till i din assisthistorik.` +
+            (details.length ? ` ${details.join(", ")}.` : "");
+
+        el["assist-failed-list"].replaceChildren();
+        if (result.failedNames.length) {
+            el["assist-failed-details"].hidden = false;
+            for (const name of result.failedNames) {
+                const item = document.createElement("li");
+                item.textContent = name;
+                el["assist-failed-list"].appendChild(item);
+            }
+        } else {
+            el["assist-failed-details"].hidden = true;
+        }
+
+        await loadStatus();
+    } catch (error) {
+        el["assist-import-message"].className = "message error";
+        el["assist-import-message"].textContent =
+            `Assisthistoriken kunde inte importeras: ${error.message}`;
+    } finally {
+        button.disabled = false;
     }
 }
 
@@ -287,6 +348,19 @@ function initialize() {
     el["add-page"].addEventListener("click", addPage);
     el["clear-import"].addEventListener("click", clearImport);
     el["import-data"].addEventListener("click", importData);
+    el["import-assists"].addEventListener("click", importAssistNames);
+    el["copy-assist-bookmarklet"].addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(
+                el["assist-bookmarklet"].getAttribute("href")
+            );
+            el["assist-bookmarklet-message"].textContent =
+                "Bokmärkesadressen kopierad. Klistra in den i favoritens adressfält.";
+        } catch {
+            el["assist-bookmarklet-message"].textContent =
+                "Kunde inte kopiera automatiskt. Högerklicka på länken och välj Kopiera länk.";
+        }
+    });
     el["load-geography-history"].addEventListener("click", loadGeographyHistory);
     render();
     loadStatus();

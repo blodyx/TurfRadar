@@ -6,6 +6,8 @@ from collections import defaultdict
 import psycopg
 from pywebpush import WebPushException, webpush
 
+from app.error_logging import record_error
+
 VAPID_PRIVATE_KEY = "/run/secrets/vapid_private.pem"
 VAPID_SUBJECT = "mailto:kapten@farstad.se"
 
@@ -53,6 +55,19 @@ def send_payload(cur, user_id, payload, log_prefix):
             delivered = True
         except WebPushException as exc:
             status_code = exc.response.status_code if exc.response is not None else None
+            if status_code not in (404, 410):
+                message = (
+                    f"Push provider returned HTTP {status_code}"
+                    if status_code is not None
+                    else "Push delivery failed without an HTTP response"
+                )
+                record_error(
+                    get_connection,
+                    "radar-worker.push",
+                    exc,
+                    status_code=status_code,
+                    message=message,
+                )
             print(
                 f"  {log_prefix} failed | subscription {subscription_id} | HTTP {status_code} | {exc}",
                 flush=True,
@@ -134,6 +149,194 @@ def send_untaken_zone_batch(cur, user_id, new_zones):
     return delivered
 
 
+def _assist_distance_text(distance_m):
+    if distance_m < 1000:
+        return f"{distance_m} m"
+    return f"{distance_m / 1000:.1f}".replace(".", ",") + " km"
+
+
+def send_assist_batch(cur, user_id, candidates):
+    nearest = candidates[0]
+    if len(candidates) == 1:
+        title = "Ny assistmöjlighet"
+        body = (
+            f"{nearest['candidate_name']} finns "
+            f"{_assist_distance_text(nearest['distance_m'])} bort "
+            "och saknas i din assisthistorik."
+        )
+    else:
+        title = f"{len(candidates)} assistmöjligheter i närheten"
+        names = [candidate["candidate_name"] for candidate in candidates[:3]]
+        if len(names) == 2:
+            name_text = " och ".join(names)
+        else:
+            name_text = ", ".join(names[:-1]) + f" och {names[-1]}"
+        body = name_text
+
+    delivered = send_payload(
+        cur,
+        user_id,
+        {"title": title, "body": body, "url": "/turfradar/"},
+        "ASSIST PUSH",
+    )
+    if delivered:
+        print(
+            f"  ASSIST PUSH sent | {len(candidates)} candidates | "
+            f"nearest {nearest['candidate_name']}",
+            flush=True,
+        )
+    return delivered
+
+
+def scan_assist_candidates(
+    cur,
+    user_id,
+    radar_assists,
+    push_enabled=True,
+    push_assists=True,
+):
+    if not radar_assists:
+        cur.execute(
+            """
+            UPDATE radar_assist_state
+            SET currently_visible = FALSE
+            WHERE user_id = %s
+              AND currently_visible = TRUE
+            """,
+            (user_id,),
+        )
+        return 0
+
+    cur.execute(
+        """
+        SELECT
+            vp.turf_user_id,
+            vp.turf_name,
+            ROUND(
+                ST_Distance(vp.location, u.location)
+            )::INTEGER AS distance_m
+        FROM visible_players vp
+        JOIN users u
+            ON u.id = %s
+        WHERE
+            u.location IS NOT NULL
+            AND u.radar_enabled = TRUE
+            AND u.radar_assists = TRUE
+            AND vp.turf_user_id <> u.turf_user_id
+            AND vp.last_seen_at >= NOW() - INTERVAL '90 seconds'
+            AND ST_DWithin(vp.location, u.location, u.radius_m)
+            AND NOT EXISTS (
+                SELECT 1
+                FROM user_assisted_players uap
+                WHERE uap.user_id = u.id
+                  AND uap.other_turf_id = vp.turf_user_id
+            )
+        ORDER BY distance_m
+        LIMIT 50
+        """,
+        (user_id,),
+    )
+    assist_candidates = cur.fetchall()
+    visible_assist_ids = [candidate[0] for candidate in assist_candidates]
+
+    if visible_assist_ids:
+        cur.execute(
+            """
+            UPDATE radar_assist_state
+            SET currently_visible = FALSE
+            WHERE user_id = %s
+              AND currently_visible = TRUE
+              AND NOT (candidate_turf_id = ANY(%s))
+            """,
+            (user_id, visible_assist_ids),
+        )
+    else:
+        cur.execute(
+            """
+            UPDATE radar_assist_state
+            SET currently_visible = FALSE
+            WHERE user_id = %s
+              AND currently_visible = TRUE
+            """,
+            (user_id,),
+        )
+
+    new_assist_candidates = []
+    for candidate_turf_id, candidate_name, distance_m in assist_candidates:
+        cur.execute(
+            """
+            SELECT currently_visible, notified_at
+            FROM radar_assist_state
+            WHERE user_id = %s
+              AND candidate_turf_id = %s
+            """,
+            (user_id, candidate_turf_id),
+        )
+        state = cur.fetchone()
+        was_visible = bool(state and state[0])
+        notified_at = state[1] if state else None
+
+        cur.execute(
+            """
+            INSERT INTO radar_assist_state (
+                user_id,
+                candidate_turf_id,
+                candidate_name,
+                currently_visible,
+                first_seen_at,
+                last_seen_at
+            )
+            VALUES (%s, %s, %s, TRUE, NOW(), NOW())
+            ON CONFLICT (user_id, candidate_turf_id)
+            DO UPDATE SET
+                candidate_name = EXCLUDED.candidate_name,
+                currently_visible = TRUE,
+                last_seen_at = NOW()
+            """,
+            (user_id, candidate_turf_id, candidate_name),
+        )
+
+        eligible = not was_visible or notified_at is None
+        if eligible and notified_at is not None:
+            cur.execute(
+                "SELECT NOW() - %s >= INTERVAL '30 minutes'",
+                (notified_at,),
+            )
+            eligible = cur.fetchone()[0]
+
+        if eligible:
+            new_assist_candidates.append(
+                {
+                    "candidate_turf_id": candidate_turf_id,
+                    "candidate_name": candidate_name,
+                    "distance_m": distance_m,
+                }
+            )
+
+    if (
+        push_enabled
+        and push_assists
+        and new_assist_candidates
+        and send_assist_batch(cur, user_id, new_assist_candidates)
+    ):
+        candidate_ids = [
+            item["candidate_turf_id"]
+            for item in new_assist_candidates
+        ]
+        cur.execute(
+            """
+            UPDATE radar_assist_state
+            SET notified_at = NOW()
+            WHERE user_id = %s
+              AND candidate_turf_id = ANY(%s)
+            """,
+            (user_id, candidate_ids),
+        )
+        return 1
+
+    return 0
+
+
 def scan_user(cur, user):
     (
         user_id,
@@ -144,6 +347,9 @@ def scan_user(cur, user):
         push_unique_players,
         push_ftt,
         push_untaken_zones,
+        radar_assists,
+        push_enabled,
+        push_assists,
     ) = user
 
     cur.execute(
@@ -290,7 +496,7 @@ def scan_user(cur, user):
             (user_id, opponent_turf_id, owner_name),
         )
 
-        eligible = not was_visible
+        eligible = not was_visible or notified_at is None
         if eligible and notified_at is not None:
             cur.execute("SELECT NOW() - %s >= INTERVAL '30 minutes'", (notified_at,))
             eligible = cur.fetchone()[0]
@@ -303,7 +509,7 @@ def scan_user(cur, user):
             })
 
     unique_notification_sent = 0
-    if push_unique_players and new_players and send_unique_batch(cur, user_id, new_players):
+    if push_enabled and push_unique_players and new_players and send_unique_batch(cur, user_id, new_players):
         ids = [item["opponent_turf_id"] for item in new_players]
         cur.execute(
             """
@@ -394,7 +600,8 @@ def scan_user(cur, user):
 
     ftt_notification_sent = 0
     if (
-        push_ftt
+        push_enabled
+        and push_ftt
         and new_ftt
         and send_ftt_batch(cur, user_id, new_ftt)
     ):
@@ -542,7 +749,8 @@ def scan_user(cur, user):
 
     zone_notification_sent = 0
     if (
-        push_untaken_zones
+        push_enabled
+        and push_untaken_zones
         and new_zone_notifications
         and send_untaken_zone_batch(cur, user_id, new_zone_notifications)
     ):
@@ -558,11 +766,20 @@ def scan_user(cur, user):
         )
         zone_notification_sent = 1
 
+    assist_notification_sent = scan_assist_candidates(
+        cur,
+        user_id,
+        radar_assists,
+        push_enabled,
+        push_assists,
+    )
+
     print(
         f"Radar {turf_name}: {len(zones)} unique-player zones, "
         f"{len(players)} unique players, {len(ftt_zones)} FTT candidates, "
         f"{unique_notification_sent} unique push, {ftt_notification_sent} FTT push, "
-        f"{zone_notification_sent} zone push",
+        f"{zone_notification_sent} zone push, "
+        f"{assist_notification_sent} assist push",
         flush=True,
     )
 
@@ -587,6 +804,19 @@ def main():
         with conn.cursor() as cur:
             cur.execute(
                 """
+                UPDATE radar_assist_state ras
+                SET currently_visible = FALSE
+                FROM users u
+                WHERE ras.user_id = u.id
+                  AND ras.currently_visible = TRUE
+                  AND (
+                      u.radar_enabled = FALSE
+                      OR u.radar_assists = FALSE
+                  )
+                """
+            )
+            cur.execute(
+                """
                 SELECT
                     id,
                     turf_user_id,
@@ -595,7 +825,10 @@ def main():
                     radar_mode,
                     push_unique_players,
                     push_ftt,
-                    push_untaken_zones
+                    push_untaken_zones,
+                    radar_assists,
+                    push_enabled,
+                    push_assists
                 FROM users
                 WHERE radar_enabled = TRUE
                 """
@@ -609,6 +842,6 @@ if __name__ == "__main__":
         try:
             main()
         except Exception as exc:
-            print(f"Radar worker error: {exc}", flush=True)
+            record_error(get_connection, "radar-worker", exc)
         time.sleep(30)
 

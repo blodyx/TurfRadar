@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 
 import httpx
 import psycopg
+
+from app.error_logging import record_error
 import time
 
 ROUNDS_URL = "https://api.turfgame.com/v6/rounds"
@@ -108,7 +110,7 @@ if __name__ == "__main__":
         try:
             main()
         except Exception as exc:
-            print(f"Round worker error: {exc}", flush=True)
+            record_error(get_connection, "round-worker", exc)
 
         time.sleep(600)
 

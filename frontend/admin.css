@@ -100,6 +100,25 @@ main {
     padding: 18px;
 }
 
+.funnel-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 12px;
+}
+
+.funnel-grid > div {
+    display: grid;
+    gap: 6px;
+    padding: 12px;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+
+.funnel-grid strong {
+    font-size: 22px;
+}
+
 .panel-header {
     display: flex;
     justify-content: space-between;
@@ -129,11 +148,19 @@ main {
     background: var(--red);
 }
 
-.worker {
-    display: flex;
-    justify-content: space-between;
-    gap: 20px;
+.status.warn .status-dot {
+    background: var(--yellow);
+}
 
+.cards .card {
+    padding: 14px;
+}
+
+.worker {
+    display: grid;
+    grid-template-columns: minmax(150px, .8fr) minmax(0, 2fr) minmax(56px, .35fr);
+    align-items: start;
+    gap: 16px;
     padding: 10px 0;
     border-bottom: 1px solid var(--border);
 }
@@ -144,16 +171,59 @@ main {
 
 .worker-key {
     font-weight: 600;
+    overflow-wrap: anywhere;
 }
 
 .worker-value {
     color: var(--muted);
-    text-align: right;
+    overflow-wrap: anywhere;
 }
 
 .worker-age {
     color: var(--green);
-    margin-left: 8px;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.worker-heading {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.error-log {
+    padding: 11px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.error-log:last-child {
+    border-bottom: 0;
+}
+
+.error-log-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 10px;
+    margin-bottom: 5px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.error-log-title {
+    color: var(--red);
+    overflow-wrap: anywhere;
+}
+
+.error-log-message {
+    max-height: 4.5em;
+    margin: 4px 0 0;
+    overflow: auto;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
 }
 
 .table-wrap {
@@ -163,6 +233,10 @@ main {
 table {
     width: 100%;
     border-collapse: collapse;
+}
+
+.users-table {
+    min-width: 1120px;
 }
 
 th,
@@ -177,6 +251,32 @@ th {
     color: var(--muted);
     font-size: 12px;
     text-transform: uppercase;
+}
+
+.sort-button {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    text-transform: inherit;
+    cursor: pointer;
+}
+
+.sort-button:hover,
+.sort-button:focus-visible {
+    color: var(--text);
+}
+
+.sort-button:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 3px;
+}
+
+.sort-indicator {
+    color: var(--green);
+    white-space: nowrap;
 }
 
 tbody tr:last-child td {
@@ -231,5 +331,15 @@ tbody tr:last-child td {
 
     .panel {
         padding: 14px;
+    }
+
+    .worker {
+        grid-template-columns: minmax(100px, .8fr) minmax(0, 1.5fr) 48px;
+        gap: 8px;
+        font-size: 12px;
+    }
+
+    .worker-heading {
+        font-size: 9px;
     }
 }

@@ -147,6 +147,26 @@ def register_turfa_import_routes(
                 cur.execute(
                     """
                     SELECT
+                        COUNT(*) AS total_assisted_players,
+                        COUNT(*) FILTER (
+                            WHERE assist_count > 0
+                        ) AS observed_relations,
+                        COUNT(*) FILTER (
+                            WHERE source = 'manual'
+                        ) AS manual_relations,
+                        MAX(last_assist_at) FILTER (
+                            WHERE assist_count > 0
+                        ) AS last_observed_assist_at
+                    FROM user_assisted_players
+                    WHERE user_id = %s
+                    """,
+                    (current_user["user_id"],),
+                )
+                relation_summary = cur.fetchone()
+
+                cur.execute(
+                    """
+                    SELECT
                         ua.assisted_at,
                         ua.zone_id,
                         z.name AS zone_name,
@@ -184,6 +204,14 @@ def register_turfa_import_routes(
                         assist_summary["unique_assisted_turfers"],
                     "uniqueAssistZones":
                         assist_summary["unique_assist_zones"],
+                    "totalAssistedPlayers":
+                        relation_summary["total_assisted_players"],
+                    "observedRelations":
+                        relation_summary["observed_relations"],
+                    "manualRelations":
+                        relation_summary["manual_relations"],
+                    "lastObservedAssistAt":
+                        relation_summary["last_observed_assist_at"],
                     "firstObservedAssistAt":
                         assist_summary["first_observed_assist_at"],
                     "latestAssistAt":

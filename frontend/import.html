@@ -107,12 +107,53 @@
         </button>
         <div id="assist-panel" class="history-section-panel" role="region" aria-label="Assist" hidden>
             <section class="card assist-history" aria-label="Assisthistorik">
-                <p class="assist-note">TurfRadar samlar assist-historik från och med att funktionen aktiverades.</p>
+                <p class="assist-note">Lägg till spelare som du redan har gjort en assist med. Skriv eller klistra in ett namn per rad.</p>
                 <div class="summary-grid assist-summary-grid">
-                    <div class="summary"><strong id="assist-total">0</strong><span>Observerade assists</span></div>
-                    <div class="summary"><strong id="assist-unique-turfers">0</strong><span>Unika turfare</span></div>
+                    <div class="summary"><strong id="assist-registered-players">0</strong><span>Registrerade spelare</span></div>
+                    <div class="summary"><strong id="assist-observed-relations">0</strong><span>Observerade relationer</span></div>
+                    <div class="summary"><strong id="assist-manual-relations">0</strong><span>Manuella relationer</span></div>
+                    <div class="summary"><strong id="assist-total">0</strong><span>Observerade assist-events</span></div>
+                    <div class="summary"><strong id="assist-unique-turfers">0</strong><span>Unika assisterade turfare</span></div>
                     <div class="summary"><strong id="assist-unique-zones">0</strong><span>Unika zoner</span></div>
                 </div>
+                <section class="assist-import-form" aria-labelledby="assist-import-heading">
+                    <h3 id="assist-import-heading">Assisthistorik</h3>
+                    <p class="assist-note">Äldre assistrelationer kan saknas i den automatiskt insamlade historiken.</p>
+                    <p class="assist-note">Skriv eller klistra in ett namn per rad.</p>
+                    <details class="assist-bookmarklet-help">
+                        <summary>Hämta assistnamn från Turfa utan konsolen</summary>
+                        <ol>
+                            <li>Dra länken nedan till bokmärkesfältet.</li>
+                            <li>Öppna Turfa, logga in och klicka på bokmärket.</li>
+                            <li>När sökningen är klar kopierar du namnlistan och klistrar in den här.</li>
+                        </ol>
+                        <a
+                            id="assist-bookmarklet"
+                            class="button secondary assist-bookmarklet"
+                            href="javascript:(()=>{const hosts=['turfa.se','www.turfa.se','turfa.nu','www.turfa.nu'];if(!hosts.includes(location.hostname.toLowerCase())){alert('Öppna Turfa och logga in först.');return}if(document.getElementById('turfradar-assist-finder-script')){alert('Assist-sökningen körs redan.');return}const script=document.createElement('script');script.id='turfradar-assist-finder-script';script.src='https://farstad.se/turfradar/turfa-assist-finder.js';script.onerror=()=>alert('Kunde inte ladda TurfRadar-assistverktyget.');document.head.appendChild(script)})()"
+                            draggable="true"
+                        >Hitta assists på Turfa</a>
+                        <details class="assist-bookmarklet-edge">
+                            <summary>Edge: om det inte går att dra länken</summary>
+                            <ol>
+                                <li>Klicka på knappen för att kopiera bokmärkesadressen.</li>
+                                <li>Spara valfri sida som en favorit med Ctrl+D.</li>
+                                <li>Öppna Favoriter, redigera favoriten och klistra in adressen i adressfältet där. Klistra inte in den i webbläsarens vanliga adressfält.</li>
+                            </ol>
+                            <button type="button" id="copy-assist-bookmarklet" class="button secondary">Kopiera bokmärkesadress</button>
+                            <p id="assist-bookmarklet-message" class="message" aria-live="polite"></p>
+                        </details>
+                        <p class="assist-note">Namnen läses från dina Turfa-sessioner i webbläsaren. De skickas inte till TurfRadar förrän du själv importerar dem.</p>
+                    </details>
+                    <label class="field-label" for="assist-names">Spelarnamn, ett per rad</label>
+                    <textarea id="assist-names" rows="6" spellcheck="false" placeholder="HappyF&#10;LeiLar&#10;Knallpulver"></textarea>
+                    <button type="button" id="import-assists" class="button primary large">Lägg till spelare</button>
+                    <p id="assist-import-message" class="message" aria-live="polite"></p>
+                    <details id="assist-failed-details" hidden>
+                        <summary>Namn som inte kunde hittas</summary>
+                        <ul id="assist-failed-list"></ul>
+                    </details>
+                </section>
                 <h3 id="recent-assists-heading">Senaste assists</h3>
                 <div id="assist-list" class="assist-list" aria-live="polite">
                     <p class="assist-empty">Läser assist-historik...</p>

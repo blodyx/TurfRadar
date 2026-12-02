@@ -1,6 +1,6 @@
 # TurfRadar Operations
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 ## Environment
 
@@ -54,6 +54,89 @@ docker compose logs -f radar-worker
 docker compose logs -f round-worker
 docker compose logs --tail=50 api
 ```
+
+Application errors with HTTP status 5xx, uncaught worker failures, and
+non-expired push delivery failures are also stored in `error_logs` and shown in
+the admin page. The table keeps at most 5,000 entries from the last 30 days.
+Expected 4xx responses (for example unauthenticated sessions or missing Turf
+position) and expired push subscriptions are not recorded as errors.
+Apply the migration before deploying code that reads or writes this table:
+
+```bash
+docker compose exec -T db psql -U turfradar -d turfradar < database/023_create_error_logs.sql
+```
+
+The database log intentionally excludes request bodies, headers, cookies, and
+query strings. Full exception details remain in the relevant container logs.
+
+Registration funnel metrics are stored as daily aggregate counters for 30 days.
+They contain event counts only; no email addresses, IP addresses, Turf IDs,
+names, tokens, or visitor identifiers are stored. Apply the migration before
+deploying code that reads or writes these counters:
+
+```bash
+docker compose exec -T db psql -U turfradar -d turfradar < database/024_create_auth_funnel_daily.sql
+```
+
+## Assist radar rollout
+
+The migration adds Assist with a default of `false`, creates the current
+visible-player snapshot and radar state, and backfills relation rows from the
+existing raw `user_assists` events. Apply it once before deploying the code:
+
+```bash
+cd ~/TurfRadar
+docker compose exec -T db psql -U turfradar -d turfradar < database/025_add_assist_radar.sql
+```
+
+After the migration succeeds, deploy the API, location/radar workers and
+frontend together:
+
+```bash
+./deploy.sh
+```
+
+## Push notification settings
+
+The global push-notification setting and Assist-specific notification toggle
+are enabled by default to preserve existing behavior. Apply both migrations
+before deploying the updated API and radar worker:
+
+```bash
+cd ~/TurfRadar
+docker compose exec -T db psql -U turfradar -d turfradar < database/026_add_push_enabled.sql
+docker compose exec -T db psql -U turfradar -d turfradar < database/027_add_push_assists.sql
+./deploy.sh
+```
+
+## Nearest opportunities
+
+The migration adds `users.radar_nearest` with `NOT NULL DEFAULT TRUE`. In
+PostgreSQL this gives existing rows the default value as the column is added,
+so existing users receive the feature enabled; new users also inherit the
+default. Apply the migration before deploying the API and frontend:
+
+```bash
+cd ~/TurfRadar
+docker compose exec -T db psql -U turfradar -d turfradar < database/028_add_radar_nearest.sql
+./deploy.sh
+```
+
+Read-only check of the stored setting:
+
+```sql
+SELECT turf_name, radar_nearest
+FROM users
+ORDER BY turf_name;
+```
+
+For a safe end-to-end check, sign in as `blodyx`, temporarily turn off
+**Ta emot pushnotiser**, choose a short fixed radius, and confirm the
+**Närmast** section shows only opportunities not already listed in the normal
+results. Turn **Närmaste** off and refresh to confirm that section disappears.
+Restore the original push setting and radius afterward. This check only reads
+radar results and does not send test pushes. Nearest calculations use the last
+known position in Auto mode; they do not alter worker push queries or state.
 
 ## Database shell
 

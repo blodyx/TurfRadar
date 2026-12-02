@@ -23,6 +23,11 @@ h2 { margin:0 0 10px; font-size:1.15rem; }
 .assist-note,.assist-empty { color:var(--muted); }
 .assist-summary-grid { grid-template-columns:repeat(3,minmax(0,1fr)); margin:14px 0; }
 .assist-history h3 { margin:18px 0 8px; font-size:1rem; }
+.assist-import-form { margin-top:20px; }
+.assist-import-form .button { margin-top:10px; }
+.assist-bookmarklet-help ol { padding-left:22px; color:var(--muted); line-height:1.55; }
+.assist-bookmarklet { display:inline-flex; align-items:center; text-decoration:none; }
+.assist-bookmarklet-edge { margin-top:12px; }
 .assist-list { display:grid; }
 .assist-row { padding:10px 0; border-top:1px solid var(--border); }
 .assist-row p { margin:4px 0 0; color:var(--muted); font-size:.9rem; }

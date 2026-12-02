@@ -7,12 +7,18 @@ import hashlib
 import secrets
 from app.turfa_import import register_turfa_import_routes
 from app.untaken_import import register_untaken_import_routes
+from app.assist_import import register_assist_import_routes
 from app.admin import register_admin_routes
 from datetime import datetime, timedelta, timezone
 from cryptography.hazmat.primitives import serialization
 from fastapi import FastAPI, HTTPException, Request, Response
 from psycopg.rows import dict_row
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import JSONResponse, PlainTextResponse
+
+from app.error_logging import record_error
+from app.auth_funnel import record_auth_funnel_event
 
 
 # ---------------------------------------------------------------------------
@@ -23,6 +29,36 @@ app = FastAPI(
     title="TurfRadar",
     version="0.1.0",
 )
+
+@app.exception_handler(StarletteHTTPException)
+def log_http_server_error(request: Request, exc: StarletteHTTPException):
+    if exc.status_code >= 500:
+        record_error(
+            get_connection,
+            "api",
+            exc,
+            status_code=exc.status_code,
+            method=request.method,
+            path=request.url.path,
+        )
+    return JSONResponse(
+        {"detail": exc.detail},
+        status_code=exc.status_code,
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(Exception)
+def log_unhandled_error(request: Request, exc: Exception):
+    record_error(
+        get_connection,
+        "api",
+        exc,
+        status_code=500,
+        method=request.method,
+        path=request.url.path,
+    )
+    return PlainTextResponse("Internal Server Error", status_code=500)
 
 
 # ---------------------------------------------------------------------------
@@ -40,6 +76,89 @@ ALLOWED_RADII = {
     5000,
 }
 
+EFFECTIVE_COUNTRY_SQL = """
+    COALESCE(
+        NULLIF(BTRIM(z.country), ''),
+        NULLIF(BTRIM(z.region_name), '')
+    )
+"""
+
+NEAREST_ZONE_QUERY = f"""
+    WITH selected_user AS MATERIALIZED (
+        SELECT id, location
+        FROM users
+        WHERE id = %s
+    ),
+    taken_areas AS MATERIALIZED (
+        SELECT DISTINCT taken_zone.area_id
+        FROM user_taken_zones utz
+        JOIN zones taken_zone
+            ON taken_zone.id = utz.zone_id
+        JOIN selected_user u
+            ON u.id = utz.user_id
+        WHERE taken_zone.area_id IS NOT NULL
+    )
+    SELECT
+        z.id AS zone_id,
+        z.name,
+        z.is_ftt_candidate,
+        z.area_name,
+        z.region_name,
+        {EFFECTIVE_COUNTRY_SQL} AS effective_country,
+        EXISTS (
+            SELECT 1
+            FROM taken_areas ta
+            WHERE ta.area_id = z.area_id
+        ) AS area_taken,
+        EXISTS (
+            SELECT 1
+            FROM user_taken_regions utr
+            WHERE utr.user_id = u.id
+              AND utr.region_id = z.region_id
+        ) AS region_taken,
+        EXISTS (
+            SELECT 1
+            FROM user_taken_countries utc
+            WHERE utc.user_id = u.id
+              AND utc.country = {EFFECTIVE_COUNTRY_SQL}
+        ) AS country_taken,
+        ROUND(ST_Distance(z.location, u.location))::INTEGER AS distance_m
+    FROM selected_user u
+    CROSS JOIN LATERAL (
+        SELECT z.id AS zone_id
+        FROM zones z
+        WHERE u.location IS NOT NULL
+          AND ({{predicate}})
+        ORDER BY z.location <-> u.location
+        LIMIT 1
+    ) nearest_zone
+    JOIN zones z
+        ON z.id = nearest_zone.zone_id
+"""
+
+
+def _fetch_nearest_zone(cur, user_id, predicate):
+    cur.execute(
+        NEAREST_ZONE_QUERY.format(predicate=predicate),
+        (user_id,),
+    )
+    row = cur.fetchone()
+    if row is None:
+        return None
+
+    return {
+        "zoneId": row["zone_id"],
+        "name": row["name"],
+        "distanceM": row["distance_m"],
+        "isFttCandidate": row["is_ftt_candidate"],
+        "areaName": row["area_name"],
+        "regionName": row["region_name"],
+        "effectiveCountry": row["effective_country"],
+        "areaTaken": row["area_taken"],
+        "regionTaken": row["region_taken"],
+        "countryTaken": row["country_taken"],
+    }
+
 
 # ---------------------------------------------------------------------------
 # Request models
@@ -51,9 +170,13 @@ class RadarSettings(BaseModel):
     radarMode: str | None = None
     radarUniquePlayers: bool | None = None
     radarUntakenZones: bool | None = None
+    radarAssists: bool | None = None
+    radarNearest: bool | None = None
+    pushEnabled: bool | None = None
     pushUniquePlayers: bool | None = None
     pushFtt: bool | None = None
     pushUntakenZones: bool | None = None
+    pushAssists: bool | None = None
 
 
 class PushKeys(BaseModel):
@@ -230,6 +353,87 @@ def lookup_turf_user_by_email(email: str):
 
     return users[0]
 
+
+def lookup_turf_users_by_name(names: list[str]):
+    normalized_names = {
+        " ".join(name.strip().split()).casefold()
+        for name in names
+    }
+    try:
+        response = httpx.post(
+            TURF_USERS_URL,
+            json=[{"name": name} for name in names],
+            timeout=30.0,
+        )
+        response.raise_for_status()
+        users = response.json()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "Turf API request failed: upstream returned HTTP "
+                f"{exc.response.status_code}"
+            ),
+        ) from exc
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Turf API request failed: request timed out",
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Turf API request failed: connection error",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Turf API request failed: invalid JSON response",
+        ) from exc
+
+    if not isinstance(users, list):
+        raise HTTPException(
+            status_code=502,
+            detail="Turf API returned an invalid user list",
+        )
+
+    matches_by_name = {name: [] for name in normalized_names}
+    for user in users:
+        if not isinstance(user, dict) or not isinstance(user.get("name"), str):
+            continue
+
+        normalized_name = " ".join(
+            user["name"].strip().split()
+        ).casefold()
+        if normalized_name in matches_by_name:
+            matches_by_name[normalized_name].append(user)
+
+    resolved_players = {}
+    for normalized_name, matches in matches_by_name.items():
+        if len(matches) != 1:
+            continue
+
+        try:
+            turf_id = int(matches[0].get("id"))
+        except (TypeError, ValueError):
+            continue
+
+        if turf_id > 0:
+            resolved_players[normalized_name] = {
+                "id": turf_id,
+                "name": matches[0]["name"],
+            }
+
+    return resolved_players
+
+
+register_assist_import_routes(
+    app,
+    get_connection,
+    get_current_user,
+    lookup_turf_users_by_name,
+)
+
 register_turfa_import_routes(
     app,
     get_connection,
@@ -262,6 +466,8 @@ def register(request: RegisterRequest):
     email = request.email.strip().lower()
     challenge = request.challenge.strip()
 
+    record_auth_funnel_event(get_connection, "registration_attempt")
+
     if not email:
         raise HTTPException(
             status_code=400,
@@ -274,14 +480,20 @@ def register(request: RegisterRequest):
             detail="Invalid login challenge",
         )
 
-    turf_user = lookup_turf_user_by_email(email)
+    try:
+        turf_user = lookup_turf_user_by_email(email)
+    except HTTPException:
+        record_auth_funnel_event(get_connection, "turf_lookup_failed")
+        raise
 
     if turf_user is None:
+        record_auth_funnel_event(get_connection, "turf_account_not_found")
         raise HTTPException(
             status_code=404,
             detail="No Turf user found for this email",
         )
 
+    record_auth_funnel_event(get_connection, "turf_account_found")
     turf_user_id = turf_user["id"]
     turf_name = turf_user["name"]
 
@@ -388,6 +600,7 @@ def register(request: RegisterRequest):
         turf_name=turf_name,
         token=token,
     )
+    record_auth_funnel_event(get_connection, "magic_link_sent")
 
     return {
         "status": "verification_sent",
@@ -474,6 +687,8 @@ def verify_email(token: str):
                 """,
                 (auth_token["user_id"],),
             )
+
+    record_auth_funnel_event(get_connection, "magic_link_verified")
 
     return {
         "verified": True,
@@ -621,6 +836,10 @@ def radar(request: Request):
                     radar_mode,
                     radar_unique_players,
                     radar_untaken_zones,
+                    radar_assists,
+                    radar_nearest,
+                    push_enabled,
+                    push_assists,
                     push_unique_players,
                     push_ftt,
                     push_untaken_zones,
@@ -731,18 +950,14 @@ def radar(request: Request):
             untaken_zones = []
             if user["radar_untaken_zones"]:
                 cur.execute(
-                    """
+                    f"""
                     SELECT
                         z.id,
                         z.name,
                         z.is_ftt_candidate,
                         z.area_name,
                         z.region_name,
-                        z.country,
-                        COALESCE(
-                            NULLIF(BTRIM(z.country), ''),
-                            NULLIF(BTRIM(z.region_name), '')
-                        ) AS effective_country,
+                        {EFFECTIVE_COUNTRY_SQL} AS effective_country,
                         EXISTS (
                             SELECT 1
                             FROM user_taken_zones utz
@@ -761,10 +976,7 @@ def radar(request: Request):
                             SELECT 1
                             FROM user_taken_countries utc
                             WHERE utc.user_id = u.id
-                              AND utc.country = COALESCE(
-                                  NULLIF(BTRIM(z.country), ''),
-                                  NULLIF(BTRIM(z.region_name), '')
-                              )
+                              AND utc.country = {EFFECTIVE_COUNTRY_SQL}
                         ) AS country_taken,
                         z.current_owner_id,
                         z.current_owner_name,
@@ -798,7 +1010,204 @@ def radar(request: Request):
 
                 untaken_zones = cur.fetchall()
 
-    return {
+            assist_candidates = []
+            if user["radar_assists"] and user["radar_enabled"]:
+                cur.execute(
+                    """
+                    SELECT
+                        vp.turf_user_id AS turf_id,
+                        vp.turf_name AS name,
+                        ROUND(
+                            ST_Distance(
+                                vp.location,
+                                u.location
+                            )
+                        )::INTEGER AS distance_m
+                    FROM visible_players vp
+                    JOIN users u
+                        ON u.id = %s
+                    LEFT JOIN user_assisted_players uap
+                        ON uap.user_id = u.id
+                        AND uap.other_turf_id = vp.turf_user_id
+                    WHERE
+                        u.location IS NOT NULL
+                        AND u.radar_enabled = TRUE
+                        AND u.radar_assists = TRUE
+                        AND vp.turf_user_id <> u.turf_user_id
+                        AND vp.last_seen_at >= NOW() - INTERVAL '90 seconds'
+                        AND uap.other_turf_id IS NULL
+                        AND ST_DWithin(
+                            vp.location,
+                            u.location,
+                            u.radius_m
+                        )
+                    ORDER BY distance_m
+                    LIMIT 50
+                    """,
+                    (user["id"],),
+                )
+                assist_candidates = cur.fetchall()
+
+            nearest = None
+            if user["radar_nearest"]:
+                nearest = {
+                    "uniquePlayer": None,
+                    "assist": None,
+                    "untakenZone": _fetch_nearest_zone(
+                        cur,
+                        user["id"],
+                        """
+                        NOT EXISTS (
+                            SELECT 1
+                            FROM user_taken_zones utz
+                            WHERE utz.user_id = u.id
+                              AND utz.zone_id = z.id
+                        )
+                        """,
+                    ),
+                    "ftt": _fetch_nearest_zone(
+                        cur,
+                        user["id"],
+                        "z.is_ftt_candidate = TRUE",
+                    ),
+                    "newArea": _fetch_nearest_zone(
+                        cur,
+                        user["id"],
+                        """
+                        z.area_id IS NOT NULL
+                        AND z.area_name IS NOT NULL
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM taken_areas ta
+                            WHERE ta.area_id = z.area_id
+                        )
+                        """,
+                    ),
+                    "newRegion": _fetch_nearest_zone(
+                        cur,
+                        user["id"],
+                        """
+                        z.region_id IS NOT NULL
+                        AND z.region_name IS NOT NULL
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM user_taken_regions utr
+                            WHERE utr.user_id = u.id
+                              AND utr.region_id = z.region_id
+                        )
+                        """,
+                    ),
+                    "newCountry": _fetch_nearest_zone(
+                        cur,
+                        user["id"],
+                        f"""
+                        {EFFECTIVE_COUNTRY_SQL} IS NOT NULL
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM user_taken_countries utc
+                            WHERE utc.user_id = u.id
+                              AND utc.country = {EFFECTIVE_COUNTRY_SQL}
+                        )
+                        """,
+                    ),
+                }
+
+                cur.execute(
+                    """
+                    SELECT
+                        candidate.current_owner_id AS turf_id,
+                        COALESCE(
+                          candidate.current_owner_name,
+                          candidate.current_owner_id::TEXT
+                        ) AS name,
+                        candidate.zone_name,
+                        ROUND(ST_Distance(candidate.location, u.location))::INTEGER
+                            AS distance_m
+                    FROM users u
+                    CROSS JOIN LATERAL (
+                        SELECT
+                          z.current_owner_id,
+                          z.current_owner_name,
+                          z.name AS zone_name,
+                          z.location
+                        FROM zones z
+                        WHERE u.location IS NOT NULL
+                          AND z.current_owner_id IS NOT NULL
+                          AND z.current_owner_id <> u.turf_user_id
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM user_taken_players utp
+                              WHERE utp.user_id = u.id
+                              AND utp.opponent_turf_id = z.current_owner_id
+                            )
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM turfa_taken_players ttp
+                              WHERE ttp.user_id = u.id
+                                AND (
+                                  ttp.opponent_turf_id = z.current_owner_id
+                                    OR (
+                                        ttp.opponent_turf_id IS NULL
+                                        AND ttp.opponent_name_normalized =
+                                          LOWER(z.current_owner_name)
+                                    )
+                                )
+                          )
+                        ORDER BY z.location <-> u.location
+                        LIMIT 1
+                    ) candidate
+                    WHERE u.id = %s
+                    """,
+                    (user["id"],),
+                )
+                unique_player = cur.fetchone()
+                if unique_player:
+                    nearest["uniquePlayer"] = {
+                        "turfId": unique_player["turf_id"],
+                        "name": unique_player["name"],
+                        "zoneName": unique_player["zone_name"],
+                        "distanceM": unique_player["distance_m"],
+                    }
+
+                cur.execute(
+                    """
+                    SELECT
+                        candidate.turf_user_id AS turf_id,
+                        candidate.turf_name AS name,
+                        ROUND(ST_Distance(candidate.location, u.location))::INTEGER
+                            AS distance_m
+                    FROM users u
+                    CROSS JOIN LATERAL (
+                        SELECT
+                            vp.turf_user_id,
+                            vp.turf_name,
+                            vp.location
+                        FROM visible_players vp
+                        WHERE u.location IS NOT NULL
+                          AND vp.turf_user_id <> u.turf_user_id
+                          AND vp.last_seen_at >= NOW() - INTERVAL '90 seconds'
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM user_assisted_players uap
+                              WHERE uap.user_id = u.id
+                                AND uap.other_turf_id = vp.turf_user_id
+                          )
+                        ORDER BY vp.location <-> u.location
+                        LIMIT 1
+                    ) candidate
+                    WHERE u.id = %s
+                    """,
+                    (user["id"],),
+                )
+                assist = cur.fetchone()
+                if assist:
+                    nearest["assist"] = {
+                        "turfId": assist["turf_id"],
+                        "name": assist["name"],
+                        "distanceM": assist["distance_m"],
+                    }
+
+    response = {
         "user": {
             "turfUserId":
                 user["turf_user_id"],
@@ -820,6 +1229,18 @@ def radar(request: Request):
 
             "radarUntakenZones":
                 user["radar_untaken_zones"],
+
+            "radarAssists":
+                user["radar_assists"],
+
+            "radarNearest":
+                user["radar_nearest"],
+
+            "pushEnabled":
+                user["push_enabled"],
+
+            "pushAssists":
+                user["push_assists"],
 
             "pushUniquePlayers":
                 user["push_unique_players"],
@@ -845,11 +1266,23 @@ def radar(request: Request):
 
         "summary": {
             "uniquePlayers": len(zones),
+            "assistCandidates": len(assist_candidates),
         },
 
         "zones": zones[:20],
         "untakenZones": untaken_zones,
+        "assistCandidates": [
+            {
+                "turfId": row["turf_id"],
+                "name": row["name"],
+                "distanceM": row["distance_m"],
+            }
+            for row in assist_candidates
+        ],
     }
+    if nearest is not None:
+        response["nearest"] = nearest
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -869,9 +1302,13 @@ def update_settings(
         and settings.radarMode is None
         and settings.radarUniquePlayers is None
         and settings.radarUntakenZones is None
+        and settings.radarAssists is None
+        and settings.radarNearest is None
+        and settings.pushEnabled is None
         and settings.pushUniquePlayers is None
         and settings.pushFtt is None
         and settings.pushUntakenZones is None
+        and settings.pushAssists is None
     ):
         raise HTTPException(
             status_code=400,
@@ -922,6 +1359,22 @@ def update_settings(
                         %(radar_untaken_zones)s,
                         radar_untaken_zones
                     ),
+                    radar_assists = COALESCE(
+                        %(radar_assists)s,
+                        radar_assists
+                    ),
+                    radar_nearest = COALESCE(
+                        %(radar_nearest)s,
+                        radar_nearest
+                    ),
+                    push_enabled = COALESCE(
+                        %(push_enabled)s,
+                        push_enabled
+                    ),
+                    push_assists = COALESCE(
+                        %(push_assists)s,
+                        push_assists
+                    ),
                     push_unique_players = COALESCE(
                         %(push_unique_players)s,
                         push_unique_players
@@ -942,6 +1395,10 @@ def update_settings(
                     radar_mode,
                     radar_unique_players,
                     radar_untaken_zones,
+                    radar_assists,
+                    radar_nearest,
+                    push_enabled,
+                    push_assists,
                     push_unique_players,
                     push_ftt,
                     push_untaken_zones
@@ -952,6 +1409,10 @@ def update_settings(
                     "radar_mode": settings.radarMode,
                     "radar_unique_players": settings.radarUniquePlayers,
                     "radar_untaken_zones": settings.radarUntakenZones,
+                    "radar_assists": settings.radarAssists,
+                    "radar_nearest": settings.radarNearest,
+                    "push_enabled": settings.pushEnabled,
+                    "push_assists": settings.pushAssists,
                     "push_unique_players": settings.pushUniquePlayers,
                     "push_ftt": settings.pushFtt,
                     "push_untaken_zones": settings.pushUntakenZones,
@@ -973,6 +1434,10 @@ def update_settings(
         "radarMode": row["radar_mode"],
         "radarUniquePlayers": row["radar_unique_players"],
         "radarUntakenZones": row["radar_untaken_zones"],
+        "radarAssists": row["radar_assists"],
+        "radarNearest": row["radar_nearest"],
+        "pushEnabled": row["push_enabled"],
+        "pushAssists": row["push_assists"],
         "pushUniquePlayers": row["push_unique_players"],
         "pushFtt": row["push_ftt"],
         "pushUntakenZones": row["push_untaken_zones"],

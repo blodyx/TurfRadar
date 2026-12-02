@@ -4,6 +4,8 @@ import time
 import httpx
 import psycopg
 
+from app.error_logging import record_error
+
 
 LOCATION_URL = "https://api.turfgame.com/v6/users/location"
 
@@ -25,14 +27,96 @@ def main():
     response.raise_for_status()
 
     locations = response.json()
+    if not isinstance(locations, list):
+        raise RuntimeError("Turf location feed returned an invalid player list")
+
+    visible_players = []
+    for player in locations:
+        if not isinstance(player, dict):
+            continue
+        try:
+            turf_user_id = int(player.get("id"))
+            latitude = float(player.get("latitude"))
+            longitude = float(player.get("longitude"))
+        except (TypeError, ValueError):
+            continue
+
+        turf_name = player.get("name")
+        if (
+            turf_user_id <= 0
+            or not -90 <= latitude <= 90
+            or not -180 <= longitude <= 180
+        ):
+            continue
+
+        visible_players.append(
+            {
+                "id": turf_user_id,
+                "name": (
+                    " ".join(turf_name.strip().split())
+                    if isinstance(turf_name, str) and turf_name.strip()
+                    else str(turf_user_id)
+                ),
+                "latitude": latitude,
+                "longitude": longitude,
+            }
+        )
 
     by_id = {
         player["id"]: player
-        for player in locations
+        for player in visible_players
     }
 
     with get_connection() as conn:
         with conn.cursor() as cur:
+            cur.executemany(
+                """
+                INSERT INTO visible_players (
+                    turf_user_id,
+                    turf_name,
+                    latitude,
+                    longitude,
+                    location,
+                    last_seen_at
+                )
+                VALUES (
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    ST_SetSRID(
+                        ST_MakePoint(%s, %s),
+                        4326
+                    )::geography,
+                    NOW()
+                )
+                ON CONFLICT (turf_user_id)
+                DO UPDATE SET
+                    turf_name = EXCLUDED.turf_name,
+                    latitude = EXCLUDED.latitude,
+                    longitude = EXCLUDED.longitude,
+                    location = EXCLUDED.location,
+                    last_seen_at = NOW()
+                """,
+                [
+                    (
+                        player["id"],
+                        player["name"],
+                        player["latitude"],
+                        player["longitude"],
+                        player["longitude"],
+                        player["latitude"],
+                    )
+                    for player in visible_players
+                ],
+            )
+            cur.execute(
+                """
+                DELETE FROM visible_players
+                WHERE last_seen_at < NOW() - INTERVAL '90 seconds'
+                """
+            )
+
             cur.execute(
                 """
                 SELECT turf_user_id
@@ -104,7 +188,7 @@ def main():
                 updated += 1
 
     print(
-        f"Location feed: {len(locations)} visible players, "
+        f"Location feed: {len(visible_players)} visible players, "
         f"updated {updated} watched users",
         flush=True,
     )
@@ -115,9 +199,6 @@ if __name__ == "__main__":
         try:
             main()
         except Exception as exc:
-            print(
-                f"Location worker error: {exc}",
-                flush=True,
-            )
+            record_error(get_connection, "location-worker", exc)
 
         time.sleep(30)
