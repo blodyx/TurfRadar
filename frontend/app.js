@@ -217,12 +217,23 @@ function updateRadiusButtons(radiusM, radarMode = "radius") {
     });
 }
 
-const DEFAULT_LIST_FILTERS = { nearest: true };
+const DEFAULT_LIST_FILTERS = {
+    unique: true,
+    assist: true,
+    untaken: true,
+    ftt: true,
+    newArea: false,
+    newRegion: false,
+    newCountry: false,
+    nearest: true,
+};
 
 function loadListFilters() {
     try {
         const saved = JSON.parse(localStorage.getItem(LIST_FILTERS_KEY));
-        if (saved && typeof saved === "object") return saved;
+        if (saved && typeof saved === "object") {
+            return { ...DEFAULT_LIST_FILTERS, ...saved };
+        }
     } catch (error) {
         console.error(error);
     }
@@ -467,6 +478,54 @@ function renderUntakenZones(zones, enabled) {
     }
 }
 
+function renderGeographyZones(zones, filters) {
+    const section = elements["untaken-zones"];
+    const categories = [
+        ["newArea", "Ny kommun", zone => Boolean(zone.area_name && !zone.area_taken)],
+        ["newRegion", "Ny region", zone => Boolean(zone.region_name && !zone.region_taken)],
+        ["newCountry", "Nytt land", zone => Boolean(zone.effective_country && !zone.country_taken)],
+    ].filter(([key]) => Boolean(filters[key]));
+
+    if (!categories.length) return;
+
+    const merged = new Map();
+    for (const zone of zones) {
+        const id = String(zone.id ?? zone.zoneId);
+        if (!merged.has(id)) merged.set(id, zone);
+    }
+
+    for (const [key, heading, matches] of categories) {
+        const matchesZones = [...merged.values()].filter(matches);
+        if (!matchesZones.length) continue;
+        append(section, "h2", "settings-label geography-heading", heading);
+        const card = append(section, "article", "card player-card", "");
+        const zoneList = append(card, "div", "player-zones", "");
+        for (const zone of matchesZones) {
+            const row = append(zoneList, "div", "zone-row", "");
+            row.dataset.zoneId = String(zone.id ?? zone.zoneId);
+            row.id = `zone-${zone.id ?? zone.zoneId}`;
+            append(row, "div", "zone-name", zone.name);
+            append(row, "div", "distance", formatDistance(zone.distance_m ?? zone.distanceM));
+            appendMapAction(row, {
+                objectType: "zone",
+                zoneId: zone.id ?? zone.zoneId,
+                name: zone.name,
+                latitude: zone.latitude,
+                longitude: zone.longitude,
+                distanceM: zone.distance_m ?? zone.distanceM,
+                category: key,
+                properties: {
+                    untaken: Boolean(zone.is_ftt_candidate === false || zone.isUntaken),
+                    ftt: Boolean(zone.is_ftt_candidate),
+                    newArea: Boolean(zone.area_name && !zone.area_taken),
+                    newRegion: Boolean(zone.region_name && !zone.region_taken),
+                    newCountry: Boolean(zone.effective_country && !zone.country_taken),
+                },
+            });
+        }
+    }
+}
+
 function renderNearestResults(nearest, enabled, zones, untakenZones, assistCandidates) {
     const section = elements["nearest-results"];
     section.replaceChildren();
@@ -688,6 +747,31 @@ async function loadRadar() {
         );
         renderRadarResults(zones, uniquePlayersEnabled);
         renderUntakenZones(filteredUntakenZones, untakenZonesEnabled);
+        renderGeographyZones(
+            [
+                ...zones,
+                ...untakenZones,
+                ...Object.values(nearest || {})
+                    .filter(zone => zone && zone.zoneId)
+                    .map(zone => ({
+                        id: zone.zoneId,
+                        zoneId: zone.zoneId,
+                        name: zone.name,
+                        latitude: zone.latitude,
+                        longitude: zone.longitude,
+                        distance_m: zone.distanceM,
+                        distanceM: zone.distanceM,
+                        area_name: zone.areaName,
+                        region_name: zone.regionName,
+                        effective_country: zone.effectiveCountry,
+                        area_taken: zone.areaTaken,
+                        region_taken: zone.regionTaken,
+                        country_taken: zone.countryTaken,
+                        is_ftt_candidate: zone.isFttCandidate,
+                    })),
+            ],
+            listFilters
+        );
         renderAssistCandidates(assistCandidates, assistsEnabled);
         renderNearestResults(nearest, nearestEnabled, zones, filteredUntakenZones, assistCandidates);
         elements["last-refresh"].textContent = new Date().toLocaleTimeString("sv-SE");
@@ -1090,7 +1174,7 @@ async function initialize() {
         } else if (requestedSettings) {
             localStorage.setItem(LAST_VIEW_KEY, "list");
         } else if (!requestedView && (lastView === "radar" || lastView === "explore")) {
-            window.location.replace(`/turfradar/map.html?view=${lastView}`);
+            window.location.replace("/turfradar/map.html?view=radar");
             return;
         }
         showRadar();

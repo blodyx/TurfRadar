@@ -23,7 +23,6 @@
         <nav class="top-nav" aria-label="Huvudmeny">
             <a href="/turfradar/?view=list" aria-current="page">Lista</a>
             <a href="/turfradar/map.html?view=radar">Radar</a>
-            <a href="/turfradar/map.html?view=explore">Utforska</a>
             <button type="button" id="toggle-settings" class="nav-button icon-button" aria-expanded="false" aria-controls="settings-panel" title="Inställningar" aria-label="Inställningar">⚙</button>
             <details class="help-menu">
                 <summary class="nav-button icon-button" title="Hjälp och historik" aria-label="Hjälp och historik">?</summary>
@@ -60,10 +59,13 @@
         <section id="list-filter-panel" class="filter-panel card" hidden aria-label="Filter för Lista">
             <strong>Visa i Lista</strong>
             <div class="filter-options">
-                <label><input type="checkbox" data-list-filter="unique"><span>Unika turfare</span></label>
+                <label><input type="checkbox" data-list-filter="unique"><span>UT</span></label>
                 <label><input type="checkbox" data-list-filter="assist"><span>Assist</span></label>
                 <label><input type="checkbox" data-list-filter="untaken"><span>Otagna zoner</span></label>
                 <label><input type="checkbox" data-list-filter="ftt"><span>FTT</span></label>
+                <label><input type="checkbox" data-list-filter="newArea"><span>Ny kommun</span></label>
+                <label><input type="checkbox" data-list-filter="newRegion"><span>Ny region</span></label>
+                <label><input type="checkbox" data-list-filter="newCountry"><span>Nytt land</span></label>
                 <label><input type="checkbox" data-list-filter="nearest"><span>Närmaste</span></label>
             </div>
         </section>

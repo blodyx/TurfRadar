@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#07111f">
     <meta name="description" content="TurfRadar-kartan visar radarens sökområde och intressanta resultat.">
-    <title>Karta - TurfRadar</title>
+    <title>Radar - TurfRadar</title>
     <link rel="manifest" href="/turfradar/manifest.webmanifest">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
     <link rel="stylesheet" href="/turfradar/map.css">
@@ -21,9 +21,7 @@
         </div>
         <nav class="top-nav" aria-label="Huvudmeny">
             <a href="/turfradar/?view=list">Lista</a>
-            <a href="/turfradar/map.html?view=radar" id="nav-radar">Radar</a>
-            <a href="/turfradar/map.html?view=explore" id="nav-explore">Utforska</a>
-            <a href="/turfradar/?settings=1" class="nav-button icon-button" aria-label="Inställningar" title="Inställningar">⚙</a>
+            <button type="button" id="map-settings-toggle" class="nav-button icon-button" aria-expanded="false" aria-controls="map-settings-panel" aria-label="Inställningar" title="Inställningar">⚙</button>
             <details class="help-menu">
                 <summary class="nav-button icon-button" title="Hjälp och historik" aria-label="Hjälp och historik">?</summary>
                 <div class="help-menu-panel">
@@ -48,17 +46,67 @@
         <div id="map-filter-options" class="filter-options"></div>
     </section>
 
+    <section id="map-settings-panel" class="settings-panel card" aria-label="Kartinställningar" hidden>
+        <div class="settings-summary">
+            <strong id="map-settings-profile">TurfRadar</strong>
+            <span id="map-settings-meta" class="status-text">Laddar användarinställningar...</span>
+        </div>
+        <h2 class="settings-label">Radie</h2>
+        <div id="map-settings-radii" class="radius-buttons" role="group" aria-label="Välj radarradie">
+            <button type="button" data-map-radius="500">500 m</button>
+            <button type="button" data-map-radius="1000">1 km</button>
+            <button type="button" data-map-radius="2000">2 km</button>
+            <button type="button" data-map-radius="5000">5 km</button>
+            <button type="button" data-map-mode="auto">Auto</button>
+        </div>
+        <h2 class="settings-label">Bevakning och notiser</h2>
+        <label class="toggle-row" for="map-radar-enabled">
+            <span><strong>Radar</strong><small>Bevakning och framtida notiser</small></span>
+            <input type="checkbox" id="map-radar-enabled">
+        </label>
+        <label class="toggle-row" for="map-push-enabled">
+            <span><strong>Ta emot pushnotiser</strong><small>Stäng av notiser utan att stänga av radarn.</small></span>
+            <input type="checkbox" id="map-push-enabled">
+        </label>
+        <label class="toggle-row" for="map-radar-unique">
+            <span><strong>Unika turfare</strong><small>Bevaka unika turfare inom radarn</small></span>
+            <input type="checkbox" id="map-radar-unique">
+        </label>
+        <label class="toggle-row" for="map-radar-untaken">
+            <span><strong>Otagna zoner</strong><small>Bevaka otagna zoner och FTT</small></span>
+            <input type="checkbox" id="map-radar-untaken">
+        </label>
+        <label class="toggle-row" for="map-radar-assists">
+            <span><strong>Assist</strong><small>Bevaka assistmöjligheter inom radarn</small></span>
+            <input type="checkbox" id="map-radar-assists">
+        </label>
+        <label class="toggle-row" for="map-push-unique">
+            <span><strong>Unika turfare</strong><small>Notis när en ny unik turfare blir synlig</small></span>
+            <input type="checkbox" id="map-push-unique">
+        </label>
+        <label class="toggle-row" for="map-push-ftt">
+            <span><strong>FTT</strong><small>Notis för zoner som aldrig tidigare tagits</small></span>
+            <input type="checkbox" id="map-push-ftt">
+        </label>
+        <label class="toggle-row" for="map-push-untaken">
+            <span><strong>Otagna zoner</strong><small>Samlad notis om nya otagna zoner</small></span>
+            <input type="checkbox" id="map-push-untaken">
+        </label>
+        <label class="toggle-row" for="map-push-assists">
+            <span><strong>Assist</strong><small>Notis när nya assistmöjligheter blir synliga</small></span>
+            <input type="checkbox" id="map-push-assists">
+        </label>
+    </section>
+
     <section class="map-status card" aria-label="Kartstatus">
         <div>
             <strong id="map-mode">Laddar...</strong>
             <span id="map-position-age" class="status-text"></span>
         </div>
-        <time id="map-updated" class="status-text">Senast uppdaterad: -</time>
-    </section>
-
-    <section id="explore-summary" class="explore-summary card" aria-live="polite" hidden>
-        <strong>Utforska kartvyn</strong>
-        <span id="explore-summary-text"></span>
+        <div class="map-status-right">
+            <time id="map-updated" class="status-text">Senast uppdaterad: -</time>
+            <button id="return-to-radar" class="mode-return" type="button" hidden>Återgå till radar</button>
+        </div>
     </section>
 
     <section id="selected-target" class="selected-target card" aria-live="polite" hidden>
@@ -84,13 +132,18 @@
         <p class="ghost-trail-disclaimer">Observerade platser, inte en faktisk färdväg.</p>
     </section>
 
-    <div id="radar-map" role="region" aria-label="Karta över TurfRadars sökområde" aria-busy="true"></div>
+    <div id="radar-map" role="region" aria-label="Radar över TurfRadars sökområde" aria-busy="true"></div>
+
+    <section id="explore-summary" class="explore-summary card" aria-live="polite" hidden>
+        <strong>I kartområdet</strong>
+        <span id="explore-summary-text"></span>
+    </section>
 
     <section id="map-legend" class="legend card" aria-label="Kartmarkörer">
         <h2>Markeringar</h2>
         <div class="legend-grid">
             <span><i class="legend-dot player"></i>Du</span>
-            <span><i class="legend-dot ut">U</i>Unik turfare</span>
+            <span><i class="legend-dot ut">U</i>UT</span>
             <span><i class="legend-dot assist">A</i>Assist</span>
             <span><i class="legend-dot untaken">Z</i>Otagen zon</span>
             <span><i class="legend-dot ftt">F</i>FTT</span>
