@@ -105,6 +105,8 @@ Admin exposes per-user counts for imported players, taken zones, taken regions, 
 
 The fixed-radius radar uses PostGIS `ST_DWithin` and `ST_Distance`. Auto is an active experimental mode that uses recent positions to estimate movement and emphasize an area ahead of the user. It has been road-tested but still needs better diagnostics and tuning.
 
+Ghost Trail combines an assist candidate's current `visible_players` snapshot with up to two recent takeover-feed observations. `player_recent_takes` retains only two zone IDs and event timestamps per Turf ID; display joins zone names and coordinates from `zones`. It is not a GPS trail or a reconstructed route, and only observations within their freshness limits are returned.
+
 ## Web Push
 
 Push subscription ownership is session-scoped. The service worker handles push events and notification clicks. Delivery has been verified on an installed iPhone PWA while TurfRadar is closed.

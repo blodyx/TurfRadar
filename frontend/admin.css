@@ -1,18 +1,18 @@
 :root {
     color-scheme: dark;
 
-    --bg: #0b1118;
-    --panel: #131c26;
-    --panel2: #192532;
-    --border: #263544;
+    --bg: #07111f;
+    --panel: #0a1a1b;
+    --panel2: #071314;
+    --border: #1b4037;
 
     --text: #f1f5f9;
-    --muted: #8fa1b3;
+    --muted: #9ab9a8;
 
-    --green: #56d364;
+    --green: #73f5b0;
     --yellow: #e3b341;
     --red: #f85149;
-    --blue: #58a6ff;
+    --blue: #73f5b0;
 }
 
 * {
@@ -51,7 +51,10 @@ header {
 
 h1 {
     margin: 4px 0 0;
-    font-size: 28px;
+    color: var(--green);
+    font: 700 28px "Courier New", ui-monospace, monospace;
+    letter-spacing: .04em;
+    text-shadow: 0 0 12px rgba(80, 255, 170, .24);
 }
 
 h2 {
@@ -75,7 +78,7 @@ main {
 .panel {
     background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 14px;
+    border-radius: 7px;
 }
 
 .card {
@@ -100,6 +103,23 @@ main {
     padding: 18px;
 }
 
+.error-panel > .panel-header {
+    cursor: pointer;
+    list-style-position: inside;
+}
+
+.error-panel > .panel-header h2 {
+    display: inline;
+}
+
+.error-panel[open] > .panel-header {
+    margin-bottom: 14px;
+}
+
+.error-panel .error-log:last-child {
+    border-bottom: 0;
+}
+
 .funnel-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
@@ -112,7 +132,7 @@ main {
     padding: 12px;
     background: var(--panel2);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 6px;
 }
 
 .funnel-grid strong {
@@ -197,6 +217,20 @@ main {
     border-bottom: 1px solid var(--border);
 }
 
+.error-log-summary {
+    display: grid;
+    gap: 5px;
+    cursor: pointer;
+}
+
+.error-log-summary::marker {
+    color: var(--red);
+}
+
+.error-log[open] .error-log-summary {
+    margin-bottom: 8px;
+}
+
 .error-log:last-child {
     border-bottom: 0;
 }
@@ -216,9 +250,13 @@ main {
 }
 
 .error-log-message {
-    max-height: 4.5em;
-    margin: 4px 0 0;
+    max-height: min(45vh, 360px);
+    margin: 0;
     overflow: auto;
+    padding: 10px;
+    border-left: 2px solid var(--border);
+    border-radius: 0 5px 5px 0;
+    background: var(--panel2);
     color: var(--muted);
     font-size: 13px;
     line-height: 1.5;
@@ -236,7 +274,7 @@ table {
 }
 
 .users-table {
-    min-width: 1120px;
+    min-width: 980px;
 }
 
 th,
@@ -285,7 +323,8 @@ tbody tr:last-child td {
 
 .badge {
     display: inline-block;
-    padding: 3px 8px;
+    margin: 2px 3px 2px 0;
+    padding: 3px 7px;
     border-radius: 12px;
 
     font-size: 12px;
@@ -300,6 +339,24 @@ tbody tr:last-child td {
 .badge.off {
     background: rgba(248, 81, 73, .13);
     color: var(--red);
+}
+
+.badge.mode {
+    min-width: 26px;
+    border: 1px solid rgba(115, 245, 176, .35);
+    background: rgba(115, 245, 176, .08);
+    color: var(--green);
+    text-align: center;
+}
+
+.user-status {
+    min-width: 210px;
+    white-space: normal;
+}
+
+.geography-counts {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 .muted {

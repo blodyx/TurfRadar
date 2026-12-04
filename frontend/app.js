@@ -9,6 +9,10 @@ const CLAIM_POLL_MS = 3_000;
 const CHALLENGE_KEY = "turfradar-login-challenge";
 const SETTINGS_VISIBLE_KEY = "turfradar-settings-visible";
 const AUTO_REFRESH_KEY = "turfradar-auto-refresh";
+const MAP_TARGET_KEY = "turfradar-map-target";
+const MAP_MODE_KEY = "turfradar-map-mode";
+const LAST_VIEW_KEY = "turfradar-last-view";
+const LIST_FILTERS_KEY = "turfradar-view-filters-list";
 const COUNTRY_DISPLAY_NAMES = new Intl.DisplayNames(["sv-SE"], { type: "region" });
 
 const elements = {};
@@ -33,12 +37,12 @@ const elementIds = [
     "auth-email", "auth-submit", "auth-status", "radar-app", "toggle-settings", "install-app",
     "push-enabled", "push-unique-players", "push-ftt", "push-untaken-zones",
     "push-assists",
-    "settings-panel", "logout", "radar-unique-players", "radar-untaken-zones",
-    "radar-assists", "radar-nearest", "assist-candidates", "nearest-results",
+    "settings-panel", "logout", "assist-candidates", "nearest-results",
     "assist-summary-divider",
     "assist-count", "assist-label",
     "untaken-zones", "radar-summary", "player-count", "player-label",
-    "summary-divider", "zone-count", "zone-label"
+    "summary-divider", "zone-count", "zone-label", "toggle-list-filters",
+    "list-filter-panel", "list-filter-count"
 ];
 
 // -----------------------------------------------------------------------------
@@ -101,6 +105,34 @@ function displayCountry(country) {
     if (!country) return "";
     if (!/^[a-z]{2}$/i.test(country)) return country;
     return COUNTRY_DISPLAY_NAMES.of(country.toUpperCase()) || country;
+}
+
+function validMapCoordinates(latitude, longitude) {
+    return latitude !== null
+        && latitude !== undefined
+        && longitude !== null
+        && longitude !== undefined
+        && Number.isFinite(Number(latitude))
+        && Number.isFinite(Number(longitude))
+        && Math.abs(Number(latitude)) <= 90
+        && Math.abs(Number(longitude)) <= 180;
+}
+
+function appendMapAction(parent, target) {
+    if (!validMapCoordinates(target.latitude, target.longitude)) return null;
+    const button = append(
+        parent,
+        "button",
+        "map-action",
+        target.category === "assist" ? "Visa spår på Radar" : "Visa på karta"
+    );
+    button.type = "button";
+    button.dataset.mapTarget = JSON.stringify({
+        ...target,
+        latitude: Number(target.latitude),
+        longitude: Number(target.longitude)
+    });
+    return button;
 }
 
 function formatAge(seconds) {
@@ -183,6 +215,35 @@ function updateRadiusButtons(radiusM, radarMode = "radius") {
         button.classList.toggle("active", active);
         button.setAttribute("aria-pressed", String(active));
     });
+}
+
+const DEFAULT_LIST_FILTERS = { nearest: true };
+
+function loadListFilters() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(LIST_FILTERS_KEY));
+        if (saved && typeof saved === "object") return saved;
+    } catch (error) {
+        console.error(error);
+    }
+    return { ...DEFAULT_LIST_FILTERS };
+}
+
+function saveListFilters(filters) {
+    localStorage.setItem(LIST_FILTERS_KEY, JSON.stringify(filters));
+}
+
+function renderListFilterControls(filters) {
+    document.querySelectorAll("[data-list-filter]").forEach(input => {
+        input.checked = Boolean(filters[input.dataset.listFilter]);
+    });
+    const count = Object.values(filters).filter(Boolean).length;
+    elements["list-filter-count"].textContent = String(count);
+}
+
+function setListFilterPanelVisible(visible) {
+    elements["list-filter-panel"].hidden = !visible;
+    elements["toggle-list-filters"].setAttribute("aria-expanded", String(visible));
 }
 
 // -----------------------------------------------------------------------------
@@ -295,6 +356,8 @@ function renderRadarResults(zones, uniquePlayersEnabled) {
         for (const zone of group.zones) {
             const row = document.createElement("div");
             row.className = "zone-row";
+            row.dataset.zoneId = String(zone.id);
+            row.id = `zone-${zone.id}`;
             append(row, "div", "zone-name", zone.name);
             append(row, "div", "distance", formatDistance(zone.distance_m));
             zoneList.appendChild(row);
@@ -327,6 +390,16 @@ function renderAssistCandidates(candidates, enabled) {
         append(card, "div", "player-name", candidate.name);
         append(card, "div", "distance", formatDistance(candidate.distanceM));
         append(card, "div", "assist-candidate-note", "Ingen registrerad assist");
+        appendMapAction(card, {
+            objectType: "player",
+            category: "assist",
+            turfId: candidate.turfId,
+            name: candidate.name,
+            latitude: candidate.latitude,
+            longitude: candidate.longitude,
+            positionUpdatedAt: candidate.positionUpdatedAt,
+            distanceM: candidate.distanceM
+        });
     }
 }
 
@@ -344,6 +417,8 @@ function renderUntakenZones(zones, enabled) {
     const zoneList = append(card, "div", "player-zones", "");
     for (const zone of zones) {
         const row = append(zoneList, "div", "zone-row", "");
+        row.dataset.zoneId = String(zone.id);
+        row.id = `zone-${zone.id}`;
         const details = append(row, "div", "zone-details", "");
         const title = append(details, "div", "zone-title", "");
         append(title, "div", "zone-name", zone.name);
@@ -373,6 +448,22 @@ function renderUntakenZones(zones, enabled) {
             );
         }
         append(row, "div", "distance", formatDistance(zone.distance_m));
+        appendMapAction(row, {
+            objectType: "zone",
+            zoneId: zone.id,
+            name: zone.name,
+            latitude: zone.latitude,
+            longitude: zone.longitude,
+            distanceM: zone.distance_m,
+            category: "untaken",
+            properties: {
+                untaken: true,
+                ftt: Boolean(zone.is_ftt_candidate),
+                newArea: Boolean(zone.area_name && !zone.area_taken),
+                newRegion: Boolean(zone.region_name && !zone.region_taken),
+                newCountry: Boolean(zone.effective_country && !zone.country_taken)
+            }
+        });
     }
 }
 
@@ -382,33 +473,12 @@ function renderNearestResults(nearest, enabled, zones, untakenZones, assistCandi
     section.hidden = true;
     if (!enabled || !nearest) return;
 
-    const visiblePlayerIds = new Set(
-        zones
-            .map(zone => zone.current_owner_id)
-            .filter(id => id !== null && id !== undefined)
-            .map(String)
-    );
     const visibleAssistIds = new Set(assistCandidates.map(candidate => String(candidate.turfId)));
     const visibleZoneIds = new Set([
         ...zones.map(zone => String(zone.id)),
         ...untakenZones.map(zone => String(zone.id))
     ]);
     const results = [];
-
-    if (
-        nearest.uniquePlayer
-        && !visiblePlayerIds.has(String(nearest.uniquePlayer.turfId))
-    ) {
-        results.push({
-            type: "player",
-            label: "UT",
-            name: nearest.uniquePlayer.name,
-            note: nearest.uniquePlayer.zoneName
-                ? `Äger ${nearest.uniquePlayer.zoneName}`
-                : "",
-            distanceM: nearest.uniquePlayer.distanceM
-        });
-    }
 
     if (
         nearest.assist
@@ -418,7 +488,17 @@ function renderNearestResults(nearest, enabled, zones, untakenZones, assistCandi
             type: "assist",
             label: "Assist",
             name: nearest.assist.name,
-            distanceM: nearest.assist.distanceM
+            distanceM: nearest.assist.distanceM,
+            mapTarget: {
+                objectType: "player",
+                category: "assist",
+                turfId: nearest.assist.turfId,
+                name: nearest.assist.name,
+                latitude: nearest.assist.latitude,
+                longitude: nearest.assist.longitude,
+                positionUpdatedAt: nearest.assist.positionUpdatedAt,
+                distanceM: nearest.assist.distanceM
+            }
         });
     }
 
@@ -458,10 +538,13 @@ function renderNearestResults(nearest, enabled, zones, untakenZones, assistCandi
             append(details, "div", "assist-candidate-note", "Ingen registrerad assist");
         }
         append(card, "div", "distance", formatDistance(result.distanceM));
+        if (result.mapTarget) appendMapAction(card, result.mapTarget);
     }
 
     for (const { zone, labels } of nearestZones.values()) {
         const card = append(list, "article", "card nearest-zone-card", "");
+        card.dataset.zoneId = String(zone.zoneId);
+        card.id = `zone-${zone.zoneId}`;
         const details = append(card, "div", "zone-details", "");
         const title = append(details, "div", "zone-title", "");
         append(title, "div", "zone-name", zone.name);
@@ -497,6 +580,30 @@ function renderNearestResults(nearest, enabled, zones, untakenZones, assistCandi
             );
         }
         append(card, "div", "distance", formatDistance(zone.distanceM));
+        appendMapAction(card, {
+            objectType: "zone",
+            zoneId: zone.zoneId,
+            name: zone.name,
+            latitude: zone.latitude,
+            longitude: zone.longitude,
+            distanceM: zone.distanceM,
+            categories: labels.map(label => ({
+                "OTAGEN": "untaken",
+                "FTT": "ftt",
+                "NY KOMMUN": "newArea",
+                "NY REGION": "newRegion",
+                "NYTT LAND": "newCountry"
+            })[label]),
+            properties: {
+                untaken: Boolean(zoneCategories.some(([key]) =>
+                    key === "untakenZone" && nearest[key]?.zoneId === zone.zoneId
+                )),
+                ftt: Boolean(zone.isFttCandidate || labels.includes("FTT")),
+                newArea: Boolean(labels.includes("NY KOMMUN")),
+                newRegion: Boolean(labels.includes("NY REGION")),
+                newCountry: Boolean(labels.includes("NYTT LAND"))
+            }
+        });
     }
 
     section.hidden = false;
@@ -532,6 +639,16 @@ function renderPositionWait() {
     card.appendChild(onboarding.content.cloneNode(true));
 }
 
+function highlightRequestedZone() {
+    const zoneId = new URLSearchParams(window.location.search).get("highlightZone");
+    if (!zoneId) return;
+    const target = document.getElementById(`zone-${zoneId}`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.add("highlight-zone");
+    window.setTimeout(() => target.classList.remove("highlight-zone"), 4000);
+}
+
 async function loadRadar() {
     elements["refresh-now"].disabled = true;
 
@@ -541,16 +658,18 @@ async function loadRadar() {
         const untakenZones = data.untakenZones || [];
         const assistCandidates = data.assistCandidates || [];
         const nearest = data.nearest || null;
-        const uniquePlayersEnabled = Boolean(data.user.radarUniquePlayers);
-        const untakenZonesEnabled = Boolean(data.user.radarUntakenZones);
-        const assistsEnabled = Boolean(data.user.radarAssists);
-        const nearestEnabled = Boolean(data.user.radarNearest);
+        const listFilters = loadListFilters();
+        const uniquePlayersEnabled = Boolean(listFilters.unique);
+        const untakenZonesEnabled = Boolean(listFilters.untaken || listFilters.ftt);
+        const assistsEnabled = Boolean(listFilters.assist);
+        const nearestEnabled = Boolean(listFilters.nearest);
+        const filteredUntakenZones = listFilters.untaken
+            ? untakenZones
+            : listFilters.ftt
+                ? untakenZones.filter(zone => Boolean(zone.is_ftt_candidate))
+                : [];
 
         elements["radar-enabled"].checked = Boolean(data.user.radarEnabled);
-        elements["radar-unique-players"].checked = uniquePlayersEnabled;
-        elements["radar-untaken-zones"].checked = untakenZonesEnabled;
-        elements["radar-assists"].checked = assistsEnabled;
-        elements["radar-nearest"].checked = nearestEnabled;
         elements["push-enabled"].checked = Boolean(data.user.pushEnabled);
         elements["push-unique-players"].checked = Boolean(data.user.pushUniquePlayers);
         elements["push-ftt"].checked = Boolean(data.user.pushFtt);
@@ -568,10 +687,11 @@ async function loadRadar() {
             assistsEnabled
         );
         renderRadarResults(zones, uniquePlayersEnabled);
-        renderUntakenZones(untakenZones, untakenZonesEnabled);
+        renderUntakenZones(filteredUntakenZones, untakenZonesEnabled);
         renderAssistCandidates(assistCandidates, assistsEnabled);
-        renderNearestResults(nearest, nearestEnabled, zones, untakenZones, assistCandidates);
+        renderNearestResults(nearest, nearestEnabled, zones, filteredUntakenZones, assistCandidates);
         elements["last-refresh"].textContent = new Date().toLocaleTimeString("sv-SE");
+        highlightRequestedZone();
     } catch (error) {
         if (error.status === 401 || /401|authenticated|session/i.test(error.message)) {
             showAuth("Sessionen saknas eller har gått ut. Logga in igen.");
@@ -782,6 +902,56 @@ async function logout() {
 // -----------------------------------------------------------------------------
 function bindEvents() {
     elements["auth-form"].addEventListener("submit", handleRegistration);
+    elements["toggle-list-filters"].addEventListener("click", () => {
+        setListFilterPanelVisible(elements["list-filter-panel"].hidden);
+    });
+    document.querySelectorAll("[data-list-filter]").forEach(input => {
+        input.addEventListener("change", () => {
+            const filters = loadListFilters();
+            filters[input.dataset.listFilter] = input.checked;
+            saveListFilters(filters);
+            renderListFilterControls(filters);
+            loadRadar();
+        });
+    });
+    document.addEventListener("click", event => {
+        if (!(event.target instanceof Element)) return;
+        const button = event.target.closest("[data-map-target]");
+        if (!button) return;
+
+        let target;
+        try {
+            target = JSON.parse(button.dataset.mapTarget);
+        } catch {
+            showNotice("Kartmålet kunde inte läsas. Uppdatera sidan och försök igen.", "error");
+            return;
+        }
+
+        if (
+            !target
+            || !["player", "zone"].includes(target.objectType)
+            || !validMapCoordinates(target.latitude, target.longitude)
+        ) {
+            showNotice("Kartmålet saknar en giltig position.", "error");
+            return;
+        }
+
+        try {
+            sessionStorage.setItem(MAP_TARGET_KEY, JSON.stringify({
+                ...target,
+                selectedAt: new Date().toISOString()
+            }));
+            const mapMode = target.category === "assist" ? "radar" : "explore";
+            sessionStorage.setItem(MAP_MODE_KEY, mapMode);
+        } catch (error) {
+            console.error(error);
+            showNotice("Kartläget kunde inte sparas i den här webbläsaren.", "error");
+            return;
+        }
+
+        const mapMode = target.category === "assist" ? "radar" : "explore";
+        window.location.assign(`/turfradar/map.html?view=${mapMode}`);
+    });
 
     document.querySelectorAll("[data-radius]").forEach(button => {
         button.addEventListener("click", async () => {
@@ -813,46 +983,6 @@ function bindEvents() {
             await loadRadar();
         } catch {
             elements["radar-enabled"].checked = !enabled;
-        }
-    });
-
-    elements["radar-unique-players"].addEventListener("change", async () => {
-        const enabled = elements["radar-unique-players"].checked;
-        try {
-            await updateSettings({ radarUniquePlayers: enabled });
-            await loadRadar();
-        } catch {
-            elements["radar-unique-players"].checked = !enabled;
-        }
-    });
-
-    elements["radar-untaken-zones"].addEventListener("change", async () => {
-        const enabled = elements["radar-untaken-zones"].checked;
-        try {
-            await updateSettings({ radarUntakenZones: enabled });
-            await loadRadar();
-        } catch {
-            elements["radar-untaken-zones"].checked = !enabled;
-        }
-    });
-
-    elements["radar-assists"].addEventListener("change", async () => {
-        const enabled = elements["radar-assists"].checked;
-        try {
-            await updateSettings({ radarAssists: enabled });
-            await loadRadar();
-        } catch {
-            elements["radar-assists"].checked = !enabled;
-        }
-    });
-
-    elements["radar-nearest"].addEventListener("change", async () => {
-        const enabled = elements["radar-nearest"].checked;
-        try {
-            await updateSettings({ radarNearest: enabled });
-            await loadRadar();
-        } catch {
-            elements["radar-nearest"].checked = !enabled;
         }
     });
 
@@ -931,6 +1061,8 @@ async function initialize() {
         elements["install-app"].hidden = true;
     }
 
+    renderListFilterControls(loadListFilters());
+
     const savedAutoRefresh = localStorage.getItem(AUTO_REFRESH_KEY);
     if (savedAutoRefresh !== null) {
         elements["auto-refresh"].checked = savedAutoRefresh === "true";
@@ -950,7 +1082,19 @@ async function initialize() {
     await handleEmailVerification();
 
     if (await checkSession()) {
+        const lastView = localStorage.getItem(LAST_VIEW_KEY);
+        const requestedView = new URL(location.href).searchParams.get("view");
+        const requestedSettings = new URL(location.href).searchParams.get("settings") === "1";
+        if (requestedView === "list") {
+            localStorage.setItem(LAST_VIEW_KEY, "list");
+        } else if (requestedSettings) {
+            localStorage.setItem(LAST_VIEW_KEY, "list");
+        } else if (!requestedView && (lastView === "radar" || lastView === "explore")) {
+            window.location.replace(`/turfradar/map.html?view=${lastView}`);
+            return;
+        }
         showRadar();
+        if (requestedSettings) setSettingsVisible(true);
         await loadRadar();
         return;
     }

@@ -16,16 +16,24 @@
 
 <body>
 <main class="shell">
-    <nav class="page-nav" aria-label="Huvudmeny">
-        <a href="/turfradar/">Radar</a>
-        <a href="/turfradar/import.html">Historik</a>
-        <a
-            href="/turfradar/help.html"
-            aria-current="page"
-        >
-            Hjälp
-        </a>
-    </nav>
+    <header class="topbar">
+        <img src="/turfradar/icons/icon-192.png" alt="" width="48" height="48">
+        <nav class="page-nav" aria-label="Huvudmeny">
+            <a href="/turfradar/?view=list">Lista</a>
+            <a href="/turfradar/map.html?view=radar">Radar</a>
+            <a href="/turfradar/map.html?view=explore">Utforska</a>
+            <a href="/turfradar/?settings=1" class="icon-link" aria-label="Inställningar" title="Inställningar">⚙</a>
+            <details class="help-menu">
+                <summary class="icon-link" aria-label="Hjälp och historik" title="Hjälp och historik">?</summary>
+                <div class="help-menu-panel">
+                    <a href="/turfradar/help.html" aria-current="page">Hjälp</a>
+                    <a href="/turfradar/import.html">Historik</a>
+                    <a href="/turfradar/help.html#om">Om TurfRadar</a>
+                </div>
+            </details>
+            <button type="button" id="install-app" class="install-button">Installera app</button>
+        </nav>
+    </header>
 
     <header class="hero">
         <img
@@ -45,7 +53,7 @@
         </div>
     </header>
 
-    <section class="card">
+    <section class="card" id="om">
         <h2>Vad gör TurfRadar?</h2>
 
         <p>
@@ -467,5 +475,11 @@
         </p>
     </section>
 </main>
+<script>
+const installButton=document.getElementById("install-app");
+if (window.matchMedia("(display-mode: standalone)").matches || navigator.standalone) installButton.hidden=true;
+installButton.addEventListener("click",()=>alert("Öppna webbläsarens meny och välj ”Installera TurfRadar” eller ”Lägg till på hemskärmen”."));
+</script>
+<script src="/turfradar/version-check.js" defer></script>
 </body>
 </html>

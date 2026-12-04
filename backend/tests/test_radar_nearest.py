@@ -152,8 +152,9 @@ class RadarNearestTests(unittest.TestCase):
         self.assertIn("z.name AS zone_name", unique_player_query)
         self.assertIn("user_taken_players", unique_player_query)
         self.assertIn("turfa_taken_players", unique_player_query)
-        self.assertNotIn("visible_players", unique_player_query)
-        self.assertNotIn("last_seen_at", unique_player_query)
+        self.assertIn("LEFT JOIN visible_players vp", unique_player_query)
+        self.assertIn("vp.last_seen_at >= NOW() - INTERVAL '90 seconds'", unique_player_query)
+        self.assertIn("candidate.player_latitude", unique_player_query)
 
 
 if __name__ == "__main__":

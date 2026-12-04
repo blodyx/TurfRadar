@@ -136,6 +136,90 @@ def upsert_zone(cur, event):
     )
 
 
+def record_recent_player_take(cur, event):
+    if not isinstance(event, dict) or event.get("type") != "takeover":
+        return
+
+    zone = event.get("zone")
+    if not isinstance(zone, dict):
+        return
+    current_owner = zone.get("currentOwner") or event.get("currentOwner")
+    if not isinstance(current_owner, dict):
+        return
+
+    try:
+        turf_user_id = int(current_owner["id"])
+        zone_id = int(zone["id"])
+        taken_at = datetime.fromisoformat(event["time"])
+    except (KeyError, TypeError, ValueError):
+        return
+    if turf_user_id <= 0 or zone_id <= 0:
+        return
+
+    cur.execute(
+        """
+        INSERT INTO player_recent_takes (
+            turf_user_id,
+            latest_zone_id,
+            latest_taken_at
+        )
+        VALUES (%s, %s, %s)
+        ON CONFLICT (turf_user_id)
+        DO UPDATE SET
+            previous_zone_id = CASE
+                WHEN (EXCLUDED.latest_taken_at, EXCLUDED.latest_zone_id)
+                    > (player_recent_takes.latest_taken_at, player_recent_takes.latest_zone_id)
+                THEN player_recent_takes.latest_zone_id
+                WHEN (EXCLUDED.latest_taken_at, EXCLUDED.latest_zone_id)
+                    < (player_recent_takes.latest_taken_at, player_recent_takes.latest_zone_id)
+                 AND (
+                    player_recent_takes.previous_taken_at IS NULL
+                    OR (EXCLUDED.latest_taken_at, EXCLUDED.latest_zone_id)
+                    > (player_recent_takes.previous_taken_at, player_recent_takes.previous_zone_id)
+                 )
+                THEN EXCLUDED.latest_zone_id
+                ELSE player_recent_takes.previous_zone_id
+            END,
+            previous_taken_at = CASE
+                WHEN (EXCLUDED.latest_taken_at, EXCLUDED.latest_zone_id)
+                    > (player_recent_takes.latest_taken_at, player_recent_takes.latest_zone_id)
+                THEN player_recent_takes.latest_taken_at
+                WHEN (EXCLUDED.latest_taken_at, EXCLUDED.latest_zone_id)
+                    < (player_recent_takes.latest_taken_at, player_recent_takes.latest_zone_id)
+                 AND (
+                    player_recent_takes.previous_taken_at IS NULL
+                    OR (EXCLUDED.latest_taken_at, EXCLUDED.latest_zone_id)
+                    > (player_recent_takes.previous_taken_at, player_recent_takes.previous_zone_id)
+                 )
+                THEN EXCLUDED.latest_taken_at
+                ELSE player_recent_takes.previous_taken_at
+            END,
+            latest_zone_id = CASE
+                WHEN (EXCLUDED.latest_taken_at, EXCLUDED.latest_zone_id)
+                    > (player_recent_takes.latest_taken_at, player_recent_takes.latest_zone_id)
+                THEN EXCLUDED.latest_zone_id
+                ELSE player_recent_takes.latest_zone_id
+            END,
+            latest_taken_at = GREATEST(
+                player_recent_takes.latest_taken_at,
+                EXCLUDED.latest_taken_at
+            )
+        WHERE (EXCLUDED.latest_taken_at, EXCLUDED.latest_zone_id)
+                > (player_recent_takes.latest_taken_at, player_recent_takes.latest_zone_id)
+           OR (
+                (EXCLUDED.latest_taken_at, EXCLUDED.latest_zone_id)
+                    < (player_recent_takes.latest_taken_at, player_recent_takes.latest_zone_id)
+                AND (
+                    player_recent_takes.previous_taken_at IS NULL
+                    OR (EXCLUDED.latest_taken_at, EXCLUDED.latest_zone_id)
+                        > (player_recent_takes.previous_taken_at, player_recent_takes.previous_zone_id)
+                )
+           )
+        """,
+        (turf_user_id, zone_id, taken_at),
+    )
+
+
 def record_taken_player(cur, event):
     if event.get("type") != "takeover":
         return
@@ -540,6 +624,7 @@ def main():
 
                 if event_type == "takeover":
                     takeover_events += 1
+                    record_recent_player_take(cur, event)
                     record_taken_player(cur, event)
                     record_taken_geography(cur, event)
                     record_assists(cur, event)

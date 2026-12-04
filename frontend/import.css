@@ -1,14 +1,14 @@
-:root { color-scheme:dark; font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; --bg:#07111f; --surface:#101d2c; --muted:#9bb0c4; --border:#1e3349; --accent:#62d7ff; --accent-strong:#147ea8; --danger:#ff8585; --success:#75e6a4; }
+:root { color-scheme:dark; font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; --bg:#07111f; --surface:#0a1a1b; --muted:#9ab9a8; --border:#1b4037; --accent:#73f5b0; --accent-strong:#34735d; --danger:#ff8585; --success:#75e6a4; }
 * { box-sizing:border-box; }
 body { margin:0; min-width:320px; background:var(--bg); color:#eef6ff; }
 button,textarea { font:inherit; }
-button:focus-visible,textarea:focus-visible,a:focus-visible { outline:3px solid rgba(98,215,255,.45); outline-offset:3px; }
+button:focus-visible,textarea:focus-visible,a:focus-visible { outline:3px solid rgba(115,245,176,.45); outline-offset:3px; }
 .shell { width:min(100%,820px); margin:0 auto; padding:20px 16px 60px; }
 .topbar { display:grid; gap:12px; margin-bottom:18px; }
-.topbar h1 { margin:0; font-size:clamp(1.7rem,6vw,2.2rem); }
+.topbar h1 { margin:0; color:var(--accent); font:700 clamp(1.7rem,6vw,2.2rem) "Courier New",ui-monospace,monospace; letter-spacing:.04em; text-shadow:0 0 12px rgba(80,255,170,.24); }
 .topbar p { margin:5px 0 0; color:var(--muted); }
 .back-link { color:var(--accent); text-decoration:none; font-weight:700; }
-.card,.summary { border:1px solid var(--border); border-radius:16px; background:var(--surface); }
+.card,.summary { border:1px solid var(--border); border-radius:7px; background:var(--surface); }
 .card { padding:16px; margin-bottom:14px; }
 h2 { margin:0 0 10px; font-size:1.15rem; }
 .instructions ol { margin:0; padding-left:22px; line-height:1.55; }
@@ -32,7 +32,7 @@ h2 { margin:0 0 10px; font-size:1.15rem; }
 .assist-row { padding:10px 0; border-top:1px solid var(--border); }
 .assist-row p { margin:4px 0 0; color:var(--muted); font-size:.9rem; }
 .field-label { display:block; font-weight:750; margin-bottom:8px; }
-textarea { width:100%; resize:vertical; min-height:220px; padding:12px; border:1px solid #29445d; border-radius:10px; background:#0b1724; color:#eef6ff; }
+textarea { width:100%; resize:vertical; min-height:220px; padding:12px; border:1px solid #34735d; border-radius:10px; background:#071314; color:#eef6ff; }
 .button-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
 .button { min-height:44px; border:1px solid #29445d; border-radius:10px; padding:10px 14px; font-weight:750; color:#eef6ff; cursor:pointer; }
 .button.primary { background:var(--accent-strong); border-color:var(--accent); }
@@ -57,5 +57,6 @@ details { margin-top:14px; }
 @media (max-width:620px) { .summary-grid { grid-template-columns:1fr 1fr; } .button-row { grid-template-columns:1fr; } }
 
 .page-nav { display:flex; gap:8px; flex-wrap:wrap; }
-.page-nav a { color:var(--muted); text-decoration:none; font-weight:700; padding:8px 10px; border:1px solid var(--border); border-radius:10px; background:#0b1724; }
+.page-nav a { color:var(--muted); text-decoration:none; font-weight:700; padding:8px 10px; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
 .page-nav a[aria-current="page"] { color:var(--accent); border-color:var(--accent-strong); }
+.topbar .page-nav{align-items:center}.icon-link{display:grid!important;min-width:38px;min-height:38px;place-items:center;padding:7px!important;list-style:none}.help-menu{position:relative}.help-menu-panel{position:absolute;z-index:50;top:calc(100% + 6px);right:0;display:grid;min-width:150px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:0 12px 30px rgba(0,0,0,.35);overflow:hidden}.help-menu-panel a{min-height:42px;display:flex!important;align-items:center;padding:9px 12px!important;border:0;border-bottom:1px solid var(--border);border-radius:0!important}.help-menu-panel a:last-child{border-bottom:0}.install-button{min-height:38px;padding:7px 9px;border-color:var(--accent-strong);color:var(--accent)}@media(max-width:620px){.topbar .page-nav{width:100%;flex-wrap:nowrap}.topbar .page-nav>a{flex:1 1 auto;text-align:center}.install-button{display:none}}

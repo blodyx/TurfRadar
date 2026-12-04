@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="sv">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#07111f">
+    <meta name="description" content="TurfRadar-kartan visar radarens sökområde och intressanta resultat.">
+    <title>Karta - TurfRadar</title>
+    <link rel="manifest" href="/turfradar/manifest.webmanifest">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+    <link rel="stylesheet" href="/turfradar/map.css">
+    <link rel="apple-touch-icon" href="/turfradar/icons/apple-touch-icon.png">
+</head>
+<body>
+<main class="map-shell" data-map-mode="radar">
+    <header class="brand">
+        <img src="/turfradar/icons/icon-192.png" alt="" class="brand-logo" width="48" height="48">
+        <div class="brand-copy">
+            <h1>TurfRadar</h1>
+            <span id="map-brand-mode">Kartvy</span>
+        </div>
+        <nav class="top-nav" aria-label="Huvudmeny">
+            <a href="/turfradar/?view=list">Lista</a>
+            <a href="/turfradar/map.html?view=radar" id="nav-radar">Radar</a>
+            <a href="/turfradar/map.html?view=explore" id="nav-explore">Utforska</a>
+            <a href="/turfradar/?settings=1" class="nav-button icon-button" aria-label="Inställningar" title="Inställningar">⚙</a>
+            <details class="help-menu">
+                <summary class="nav-button icon-button" title="Hjälp och historik" aria-label="Hjälp och historik">?</summary>
+                <div class="help-menu-panel">
+                    <a href="/turfradar/help.html">Hjälp</a>
+                    <a href="/turfradar/import.html">Historik</a>
+                    <a href="/turfradar/help.html#om">Om TurfRadar</a>
+                </div>
+            </details>
+        </nav>
+    </header>
+
+    <section id="map-notice" class="notice" aria-live="polite" hidden></section>
+
+    <div class="map-toolbar">
+        <strong id="map-toolbar-title">Radar</strong>
+        <button id="toggle-map-filters" class="filter-button" type="button" aria-expanded="false" aria-controls="map-filter-panel">
+            Filter <span id="map-filter-count" class="filter-count">4</span>
+        </button>
+    </div>
+    <section id="map-filter-panel" class="filter-panel card" aria-label="Kartfilter" hidden>
+        <strong id="map-filter-heading">Visa i Radar</strong>
+        <div id="map-filter-options" class="filter-options"></div>
+    </section>
+
+    <section class="map-status card" aria-label="Kartstatus">
+        <div>
+            <strong id="map-mode">Laddar...</strong>
+            <span id="map-position-age" class="status-text"></span>
+        </div>
+        <time id="map-updated" class="status-text">Senast uppdaterad: -</time>
+    </section>
+
+    <section id="explore-summary" class="explore-summary card" aria-live="polite" hidden>
+        <strong>Utforska kartvyn</strong>
+        <span id="explore-summary-text"></span>
+    </section>
+
+    <section id="selected-target" class="selected-target card" aria-live="polite" hidden>
+        <div>
+            <strong id="selected-target-name"></strong>
+            <span id="selected-target-age" class="status-text"></span>
+        </div>
+        <button id="clear-selected-target" class="mode-return" type="button">Rensa vald träff</button>
+    </section>
+
+    <section id="ghost-trail-panel" class="ghost-trail-panel card" aria-live="polite" hidden>
+        <div class="ghost-trail-heading">
+            <div>
+                <strong id="ghost-trail-title">Ghost Trail</strong>
+                <span id="ghost-trail-status" class="status-text"></span>
+            </div>
+            <div class="ghost-trail-actions">
+                <button id="ghost-trail-return" class="mode-return" type="button">Återgå till radarn</button>
+                <button id="ghost-trail-close" class="mode-return" type="button" aria-label="Dölj spår">Dölj spår</button>
+            </div>
+        </div>
+        <ol id="ghost-trail-events" class="ghost-trail-events"></ol>
+        <p class="ghost-trail-disclaimer">Observerade platser, inte en faktisk färdväg.</p>
+    </section>
+
+    <div id="radar-map" role="region" aria-label="Karta över TurfRadars sökområde" aria-busy="true"></div>
+
+    <section id="map-legend" class="legend card" aria-label="Kartmarkörer">
+        <h2>Markeringar</h2>
+        <div class="legend-grid">
+            <span><i class="legend-dot player"></i>Du</span>
+            <span><i class="legend-dot ut">U</i>Unik turfare</span>
+            <span><i class="legend-dot assist">A</i>Assist</span>
+            <span><i class="legend-dot untaken">Z</i>Otagen zon</span>
+            <span><i class="legend-dot ftt">F</i>FTT</span>
+            <span><i class="legend-dot area">K</i>Ny kommun</span>
+            <span><i class="legend-dot region">R</i>Ny region</span>
+            <span><i class="legend-dot country">L</i>Nytt land</span>
+            <span><i class="legend-dot selected">★</i>Vald träff</span>
+        </div>
+    </section>
+
+    <section id="nearest-outside" class="nearest-outside card" aria-label="Närmast utanför radien" hidden>
+        <h2>Utanför radarn</h2>
+        <div id="nearest-outside-list"></div>
+    </section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="/turfradar/map.js" defer></script>
+<script src="/turfradar/version-check.js" defer></script>
+</body>
+</html>

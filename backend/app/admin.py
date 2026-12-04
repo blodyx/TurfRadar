@@ -100,6 +100,12 @@ def register_admin_routes(app, get_connection: Callable, get_current_user: Calla
                     ), zone_counts AS (
                         SELECT user_id, COUNT(*) AS taken_zones
                         FROM user_taken_zones GROUP BY user_id
+                    ), area_counts AS (
+                        SELECT utz.user_id, COUNT(DISTINCT z.area_id) AS taken_areas
+                        FROM user_taken_zones utz
+                        JOIN zones z ON z.id = utz.zone_id
+                        WHERE z.area_id IS NOT NULL
+                        GROUP BY utz.user_id
                     ), region_counts AS (
                         SELECT user_id, COUNT(*) AS taken_regions
                         FROM user_taken_regions GROUP BY user_id
@@ -131,6 +137,7 @@ def register_admin_routes(app, get_connection: Callable, get_current_user: Calla
                         COALESCE(push.push_subscriptions, 0) AS push_subscriptions,
                         COALESCE(ac.assists, 0) AS assists,
                         COALESCE(zc.taken_zones, 0) AS taken_zones,
+                        COALESCE(ar.taken_areas, 0) AS taken_areas,
                         COALESCE(rc.taken_regions, 0) AS taken_regions,
                         COALESCE(cc.taken_countries, 0) AS taken_countries,
                         sa.last_active_at,
@@ -145,6 +152,7 @@ def register_admin_routes(app, get_connection: Callable, get_current_user: Calla
                     LEFT JOIN player_counts pc ON pc.user_id = u.id
                     LEFT JOIN assist_counts ac ON ac.user_id = u.id
                     LEFT JOIN zone_counts zc ON zc.user_id = u.id
+                    LEFT JOIN area_counts ar ON ar.user_id = u.id
                     LEFT JOIN region_counts rc ON rc.user_id = u.id
                     LEFT JOIN country_counts cc ON cc.user_id = u.id
                     LEFT JOIN session_activity sa ON sa.user_id = u.id

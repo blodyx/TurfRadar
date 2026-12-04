@@ -14,9 +14,6 @@
         <div class="card"><div class="label">Zoner</div><div class="value" id="zoneCount">–</div></div>
         <div class="card"><div class="label">Ägda zoner</div><div class="value" id="ownedZones">–</div></div>
         <div class="card"><div class="label">Användare</div><div class="value" id="userCount">–</div></div>
-        <div class="card"><div class="label">Radar på</div><div class="value" id="radarOnUsers">–</div></div>
-        <div class="card"><div class="label">Auto</div><div class="value" id="autoUsers">–</div></div>
-        <div class="card"><div class="label">Push-användare</div><div class="value" id="pushUsers">–</div></div>
         <div class="card"><div class="label">Synliga unika turfare</div><div class="value" id="visiblePlayers">–</div></div>
         <div class="card"><div class="label">FTT-kandidater</div><div class="value" id="fttCandidates">–</div></div>
         <div class="card"><div class="label">Senaste takeover</div><div class="value" id="latestTakeover">–</div></div>
@@ -25,10 +22,10 @@
         <div class="panel-header"><h2>Workers</h2><div id="lastRefresh"></div></div>
         <div id="workerState"></div>
     </section>
-    <section class="panel" aria-labelledby="errorsHeading">
-        <div class="panel-header"><h2 id="errorsHeading">Senaste fel</h2><span class="muted">Visar upp till 20 · sparas i 30 dagar</span></div>
+    <details class="panel error-panel" aria-labelledby="errorsHeading" open>
+        <summary class="panel-header"><h2 id="errorsHeading">Senaste fel</h2><span class="muted">Visar upp till 20 · öppna ett fel för meddelandet · sparas i 30 dagar</span></summary>
         <div id="errorLogs"></div>
-    </section>
+    </details>
     <section class="panel" aria-labelledby="authFunnelHeading">
         <div class="panel-header">
             <h2 id="authFunnelHeading">Registreringsflöde</h2>
@@ -50,14 +47,10 @@
                 <thead>
                     <tr>
                         <th scope="col" data-sort-key="turf_name"><button class="sort-button" type="button">Turfare<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="radar_enabled"><button class="sort-button" type="button">Radar<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="mode"><button class="sort-button" type="button">Läge<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="seeking"><button class="sort-button" type="button">Söker<span class="sort-indicator" aria-hidden="true"></span></button></th>
+                        <th scope="col" data-sort-key="radar_enabled"><button class="sort-button" type="button">Status<span class="sort-indicator" aria-hidden="true"></span></button></th>
                         <th scope="col" data-sort-key="position_age_seconds"><button class="sort-button" type="button">Position<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="taken_players"><button class="sort-button" type="button">UT<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="taken_zones"><button class="sort-button" type="button">Zoner<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="taken_regions"><button class="sort-button" type="button">Regioner<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="taken_countries"><button class="sort-button" type="button">Länder<span class="sort-indicator" aria-hidden="true"></span></button></th>
+                        <th scope="col" data-sort-key="taken_players"><button class="sort-button" type="button">Tagna UT<span class="sort-indicator" aria-hidden="true"></span></button></th>
+                        <th scope="col" data-sort-key="taken_zones" title="Zoner / kommuner / regioner / länder"><button class="sort-button" type="button" aria-label="Zoner, kommuner, regioner och länder">Z/K/R/L<span class="sort-indicator" aria-hidden="true"></span></button></th>
                         <th scope="col" data-sort-key="assists"><button class="sort-button" type="button">Assist<span class="sort-indicator" aria-hidden="true"></span></button></th>
                         <th scope="col" data-sort-key="push_subscriptions"><button class="sort-button" type="button">Push<span class="sort-indicator" aria-hidden="true"></span></button></th>
                         <th scope="col" data-sort-key="last_active_age_seconds"><button class="sort-button" type="button">Senast aktiv<span class="sort-indicator" aria-hidden="true"></span></button></th>
@@ -76,4 +69,4 @@
             </table>
         </div>
     </section>
-</main><script src="admin.js"></script></body></html>
+</main><script src="admin.js"></script><script src="/turfradar/version-check.js" defer></script></body></html>

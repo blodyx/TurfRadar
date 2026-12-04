@@ -12,9 +12,19 @@
 <main class="shell">
     <header class="topbar">
         <nav class="page-nav" aria-label="Huvudmeny">
-            <a href="/turfradar/">Radar</a>
-            <a href="/turfradar/import.html" aria-current="page">Historik</a>
-            <a href="/turfradar/help.html">Hjälp</a>
+            <a href="/turfradar/?view=list">Lista</a>
+            <a href="/turfradar/map.html?view=radar">Radar</a>
+            <a href="/turfradar/map.html?view=explore">Utforska</a>
+            <a href="/turfradar/?settings=1" class="icon-link" aria-label="Inställningar" title="Inställningar">⚙</a>
+            <details class="help-menu">
+                <summary class="icon-link" aria-label="Hjälp och historik" title="Hjälp och historik">?</summary>
+                <div class="help-menu-panel">
+                    <a href="/turfradar/help.html">Hjälp</a>
+                    <a href="/turfradar/import.html" aria-current="page">Historik</a>
+                    <a href="/turfradar/help.html#om">Om TurfRadar</a>
+                </div>
+            </details>
+            <button type="button" id="install-app" class="button secondary install-button">Installera app</button>
         </nav>
         <div>
             <h1>Historik</h1>
@@ -163,6 +173,12 @@
     </section>
 
 </main>
+<script>
+const installButton=document.getElementById("install-app");
+if (window.matchMedia("(display-mode: standalone)").matches || navigator.standalone) installButton.hidden=true;
+installButton.addEventListener("click",()=>alert("Öppna webbläsarens meny och välj ”Installera TurfRadar” eller ”Lägg till på hemskärmen”."));
+</script>
 <script src="/turfradar/import.js" defer></script>
+<script src="/turfradar/version-check.js" defer></script>
 </body>
 </html>

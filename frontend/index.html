@@ -21,10 +21,18 @@
             <h1>TurfRadar</h1>
         </div>
         <nav class="top-nav" aria-label="Huvudmeny">
-            <a href="/turfradar/" aria-current="page">Radar</a>
-            <a href="/turfradar/import.html">Historik</a>
-            <a href="/turfradar/help.html">Hjälp</a>
-            <button type="button" id="toggle-settings" class="nav-button" aria-expanded="false" aria-controls="settings-panel">Inställningar</button>
+            <a href="/turfradar/?view=list" aria-current="page">Lista</a>
+            <a href="/turfradar/map.html?view=radar">Radar</a>
+            <a href="/turfradar/map.html?view=explore">Utforska</a>
+            <button type="button" id="toggle-settings" class="nav-button icon-button" aria-expanded="false" aria-controls="settings-panel" title="Inställningar" aria-label="Inställningar">⚙</button>
+            <details class="help-menu">
+                <summary class="nav-button icon-button" title="Hjälp och historik" aria-label="Hjälp och historik">?</summary>
+                <div class="help-menu-panel">
+                    <a href="/turfradar/help.html">Hjälp</a>
+                    <a href="/turfradar/import.html">Historik</a>
+                    <a href="/turfradar/help.html#om">Om TurfRadar</a>
+                </div>
+            </details>
             <button type="button" id="install-app" class="nav-button install-button" aria-label="Installera TurfRadar som app">Installera app</button>
         </nav>
     </header>
@@ -43,6 +51,22 @@
     </section>
 
     <div id="radar-app" hidden>
+        <div class="view-toolbar">
+            <strong>Lista</strong>
+            <button type="button" id="toggle-list-filters" class="filter-button" aria-expanded="false" aria-controls="list-filter-panel">
+                Filter <span id="list-filter-count" class="filter-count">1</span>
+            </button>
+        </div>
+        <section id="list-filter-panel" class="filter-panel card" hidden aria-label="Filter för Lista">
+            <strong>Visa i Lista</strong>
+            <div class="filter-options">
+                <label><input type="checkbox" data-list-filter="unique"><span>Unika turfare</span></label>
+                <label><input type="checkbox" data-list-filter="assist"><span>Assist</span></label>
+                <label><input type="checkbox" data-list-filter="untaken"><span>Otagna zoner</span></label>
+                <label><input type="checkbox" data-list-filter="ftt"><span>FTT</span></label>
+                <label><input type="checkbox" data-list-filter="nearest"><span>Närmaste</span></label>
+            </div>
+        </section>
         <section id="settings-panel" class="settings-panel" hidden aria-label="Inställningar">
             <div class="settings-summary">
                 <strong id="profile-name">TurfRadar</strong>
@@ -60,28 +84,8 @@
                 </div>
             </section>
 
-            <section class="card controls" aria-labelledby="radar-target-heading">
-                <h2 id="radar-target-heading" class="settings-label">Jag letar efter</h2>
-                <label class="toggle-row" for="radar-unique-players">
-                    <span><strong>Unika turfare</strong><small>Turfare du inte tidigare tagit en zon från</small></span>
-                    <input type="checkbox" id="radar-unique-players">
-                </label>
-                <label class="toggle-row" for="radar-untaken-zones">
-                    <span><strong>Otagna zoner</strong><small>Importerad zonhistorik ger bättre träffsäkerhet</small></span>
-                    <input type="checkbox" id="radar-untaken-zones">
-                </label>
-                <label class="toggle-row" for="radar-assists">
-                    <span><strong>Assist</strong><small>Hitta spelare i närheten som du ännu inte har någon registrerad assist med.</small></span>
-                    <input type="checkbox" id="radar-assists">
-                </label>
-                <label class="toggle-row" for="radar-nearest">
-                    <span><strong>Närmaste</strong><small>Visa nästa intressanta möjlighet även när den ligger utanför din valda radie.</small></span>
-                    <input type="checkbox" id="radar-nearest">
-                </label>
-            </section>
-
             <section class="card controls" aria-labelledby="push-target-heading">
-                <h2 id="push-target-heading" class="settings-label">Pushnotiser</h2>
+                <h2 id="push-target-heading" class="settings-label">NOTISER</h2>
                 <label class="toggle-row" for="push-enabled">
                     <span><strong>Ta emot pushnotiser</strong><small>Stäng av notiser utan att stänga av radarn.</small></span>
                     <input type="checkbox" id="push-enabled">
@@ -106,6 +110,7 @@
             </section>
 
             <section class="card controls" aria-label="Radarinställningar">
+                <h2 class="settings-label">BEVAKNING</h2>
                 <label class="toggle-row" for="radar-enabled">
                     <span><strong>Radar</strong><small>Bevakning och framtida notiser</small></span>
                     <input type="checkbox" id="radar-enabled">
@@ -220,5 +225,6 @@
     </div>
 </template>
 <script src="/turfradar/app.js" defer></script>
+<script src="/turfradar/version-check.js" defer></script>
 </body>
 </html>

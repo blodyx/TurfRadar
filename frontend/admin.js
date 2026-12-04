@@ -15,7 +15,7 @@ let sortState = null;
 function age(seconds) {
     if (seconds === null || seconds === undefined) return "aldrig";
     if (seconds < 60) return `${seconds} s`;
-    if (seconds < 3600) return `${Math.floor(seconds / 60)} min`;
+    if (seconds < 3600) return `${Math.floor(seconds / 60)} m`;
     if (seconds < 86400) return `${Math.floor(seconds / 3600)} h`;
     return `${Math.floor(seconds / 86400)} d`;
 }
@@ -31,14 +31,6 @@ function updateStatus(className, message) {
 }
 
 function userSortValue(user, key) {
-    if (key === "mode") {
-        return user.radar_mode === "auto" ? 0 : user.radius_m;
-    }
-    if (key === "seeking") {
-        return Number(user.radar_unique_players) * 2
-            + Number(user.radar_untaken_zones)
-            + Number(user.radar_assists);
-    }
     return user[key];
 }
 
@@ -96,6 +88,30 @@ function appendBadge(container, label, style) {
     badge.className = `badge ${style}`;
     badge.textContent = label;
     container.appendChild(badge);
+    return badge;
+}
+
+function radarModeBadge(user) {
+    if (user.radar_mode === "auto") {
+        return { label: "A", description: "Auto" };
+    }
+
+    const radius = Number(user.radius_m);
+    if (
+        user.radius_m === null
+        || user.radius_m === undefined
+        || !Number.isFinite(radius)
+    ) {
+        return { label: "?", description: "Okänt radarläge" };
+    }
+
+    const labels = { 500: "K", 1000: "1", 2000: "2", 5000: "5" };
+    return {
+        label: labels[radius] || fmt.format(radius),
+        description: radius >= 1000
+            ? `${fmt.format(radius / 1000)} km`
+            : `${fmt.format(radius)} m`,
+    };
 }
 
 function renderUsers() {
@@ -114,24 +130,17 @@ function renderUsers() {
         nameCell.append(name, document.createElement("br"), id);
         row.appendChild(nameCell);
 
-        const radarCell = document.createElement("td");
-        appendBadge(radarCell, user.radar_enabled ? "På" : "Av", user.radar_enabled ? "on" : "off");
-        row.appendChild(radarCell);
-
-        appendTextCell(
-            row,
-            user.radar_mode === "auto" ? "Auto" : `${fmt.format(user.radius_m)} m`,
-        );
-
-        const seekingCell = document.createElement("td");
-        if (user.radar_unique_players) appendBadge(seekingCell, "UT", "on");
-        if (user.radar_untaken_zones) appendBadge(seekingCell, "Zoner", "on");
-        if (user.radar_assists) appendBadge(seekingCell, "Assist", "on");
-        if (!user.radar_unique_players && !user.radar_untaken_zones && !user.radar_assists) {
-            seekingCell.className = "muted";
-            seekingCell.textContent = "–";
-        }
-        row.appendChild(seekingCell);
+        const statusCell = document.createElement("td");
+        statusCell.className = "user-status";
+        appendBadge(statusCell, user.radar_enabled ? "På" : "Av", user.radar_enabled ? "on" : "off");
+        const mode = radarModeBadge(user);
+        const modeBadge = appendBadge(statusCell, mode.label, "mode");
+        modeBadge.title = mode.description;
+        modeBadge.setAttribute("aria-label", `Radarläge: ${mode.description}`);
+        if (user.radar_unique_players) appendBadge(statusCell, "UT", "on");
+        if (user.radar_untaken_zones) appendBadge(statusCell, "Zoner", "on");
+        if (user.radar_assists) appendBadge(statusCell, "Assist", "on");
+        row.appendChild(statusCell);
 
         appendTextCell(
             row,
@@ -139,9 +148,17 @@ function renderUsers() {
             user.position_age_seconds === null ? "muted" : "",
         );
         appendTextCell(row, fmt.format(user.taken_players));
-        appendTextCell(row, fmt.format(user.taken_zones));
-        appendTextCell(row, fmt.format(user.taken_regions));
-        appendTextCell(row, fmt.format(user.taken_countries));
+        const geography = appendTextCell(
+            row,
+            [
+                user.taken_zones,
+                user.taken_areas,
+                user.taken_regions,
+                user.taken_countries,
+            ].map(value => fmt.format(value)).join("/"),
+            "geography-counts",
+        );
+        geography.title = "Zoner / kommuner / regioner / länder";
         appendTextCell(
             row,
             fmt.format(user.assists),
@@ -211,10 +228,10 @@ function renderErrors(items) {
     }
 
     for (const item of items) {
-        const row = document.createElement("article");
+        const row = document.createElement("details");
         row.className = "error-log";
 
-        const meta = document.createElement("div");
+        const meta = document.createElement("span");
         meta.className = "error-log-meta";
         const timestamp = new Date(item.created_at).toLocaleString("sv-SE");
         const request = item.http_method && item.http_path
@@ -225,6 +242,8 @@ function renderErrors(items) {
             .filter(Boolean)
             .join(" · ");
 
+        const summary = document.createElement("summary");
+        summary.className = "error-log-summary";
         const title = document.createElement("strong");
         title.className = "error-log-title";
         title.textContent = item.error_type;
@@ -233,7 +252,8 @@ function renderErrors(items) {
         message.className = "error-log-message";
         message.textContent = item.message;
 
-        row.append(meta, title, message);
+        summary.append(title, meta);
+        row.append(summary, message);
         container.appendChild(row);
     }
 }
@@ -272,9 +292,6 @@ function renderStatus(data) {
     setText("zoneCount", fmt.format(data.zones.zones));
     setText("ownedZones", fmt.format(data.zones.owned_zones));
     setText("userCount", fmt.format(data.system.users));
-    setText("radarOnUsers", fmt.format(data.system.radar_on_users));
-    setText("autoUsers", fmt.format(data.system.auto_users));
-    setText("pushUsers", fmt.format(data.system.push_users));
     setText("visiblePlayers", fmt.format(data.radar.visibleUniquePlayers));
     setText("fttCandidates", fmt.format(data.zones.ftt_candidates));
 

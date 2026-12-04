@@ -5,6 +5,7 @@ import httpx
 import psycopg
 import hashlib
 import secrets
+import math
 from app.turfa_import import register_turfa_import_routes
 from app.untaken_import import register_untaken_import_routes
 from app.assist_import import register_assist_import_routes
@@ -76,6 +77,15 @@ ALLOWED_RADII = {
     5000,
 }
 
+AUTO_MIN_SPEED_MPS = 6.944
+AUTO_RADIUS_M = 20000
+AUTO_HALF_ANGLE_DEGREES = 15
+EXPLORE_ZONE_CATEGORY_CAP = 80
+EXPLORE_PLAYER_CATEGORY_CAP = 50
+EXPLORE_MAX_SPAN_DEGREES = 5
+EXPLORE_MAX_DIMENSION_KM = 250
+EXPLORE_MAX_AREA_KM2 = 30000
+
 EFFECTIVE_COUNTRY_SQL = """
     COALESCE(
         NULLIF(BTRIM(z.country), ''),
@@ -104,6 +114,8 @@ NEAREST_ZONE_QUERY = f"""
         z.is_ftt_candidate,
         z.area_name,
         z.region_name,
+        ST_Y(z.location::geometry) AS latitude,
+        ST_X(z.location::geometry) AS longitude,
         {EFFECTIVE_COUNTRY_SQL} AS effective_country,
         EXISTS (
             SELECT 1
@@ -157,7 +169,146 @@ def _fetch_nearest_zone(cur, user_id, predicate):
         "areaTaken": row["area_taken"],
         "regionTaken": row["region_taken"],
         "countryTaken": row["country_taken"],
+        "latitude": row.get("latitude"),
+        "longitude": row.get("longitude"),
     }
+
+
+def _destination_point(latitude, longitude, distance_m, bearing_degrees):
+    angular_distance = distance_m / 6371008.8
+    bearing = math.radians(bearing_degrees)
+    latitude_rad = math.radians(latitude)
+    longitude_rad = math.radians(longitude)
+
+    destination_latitude = math.asin(
+        math.sin(latitude_rad) * math.cos(angular_distance)
+        + math.cos(latitude_rad) * math.sin(angular_distance) * math.cos(bearing)
+    )
+    destination_longitude = longitude_rad + math.atan2(
+        math.sin(bearing) * math.sin(angular_distance) * math.cos(latitude_rad),
+        math.cos(angular_distance)
+        - math.sin(latitude_rad) * math.sin(destination_latitude),
+    )
+    return [
+        (math.degrees(destination_longitude) + 540) % 360 - 180,
+        math.degrees(destination_latitude),
+    ]
+
+
+def _build_auto_search_area(user):
+    previous_latitude = user.get("previous_latitude")
+    previous_longitude = user.get("previous_longitude")
+    latitude = user.get("latitude")
+    longitude = user.get("longitude")
+    previous_updated_at = user.get("previous_position_updated_at")
+    position_updated_at = user.get("position_updated_at")
+
+    if (
+        user["radar_mode"] != "auto"
+        or previous_latitude is None
+        or previous_longitude is None
+        or previous_updated_at is None
+        or position_updated_at is None
+    ):
+        return None
+
+    elapsed_seconds = (
+        position_updated_at - previous_updated_at
+    ).total_seconds()
+    if elapsed_seconds <= 0:
+        return None
+
+    latitude_delta = math.radians(latitude - previous_latitude)
+    longitude_delta = math.radians(longitude - previous_longitude)
+    latitude_previous = math.radians(previous_latitude)
+    latitude_current = math.radians(latitude)
+    haversine = (
+        math.sin(latitude_delta / 2) ** 2
+        + math.cos(latitude_previous)
+        * math.cos(latitude_current)
+        * math.sin(longitude_delta / 2) ** 2
+    )
+    distance_m = 6371008.8 * 2 * math.atan2(
+        math.sqrt(haversine),
+        math.sqrt(max(0, 1 - haversine)),
+    )
+    if distance_m / elapsed_seconds < AUTO_MIN_SPEED_MPS:
+        return None
+
+    bearing = math.degrees(
+        math.atan2(
+            math.sin(longitude_delta) * math.cos(latitude_current),
+            math.cos(latitude_previous) * math.sin(latitude_current)
+            - math.sin(latitude_previous)
+            * math.cos(latitude_current)
+            * math.cos(longitude_delta),
+        )
+    )
+    bearing = (bearing + 360) % 360
+
+    ring = [[longitude, latitude]]
+    for step in range(17):
+        angle = (
+            bearing
+            - AUTO_HALF_ANGLE_DEGREES
+            + (2 * AUTO_HALF_ANGLE_DEGREES * step / 16)
+        )
+        ring.append(_destination_point(latitude, longitude, AUTO_RADIUS_M, angle))
+    ring.append([longitude, latitude])
+
+    return {
+        "type": "Polygon",
+        "coordinates": [ring],
+    }
+
+
+def _validate_explore_bounds(south, west, north, east):
+    values = (south, west, north, east)
+    if not all(math.isfinite(value) for value in values):
+        raise HTTPException(status_code=400, detail="Invalid map bounds")
+    if not (-90 <= south < north <= 90):
+        raise HTTPException(status_code=400, detail="Invalid latitude bounds")
+    if not (-180 <= west <= 180 and -180 <= east <= 180) or west == east:
+        raise HTTPException(status_code=400, detail="Invalid longitude bounds")
+
+    longitude_span = east - west if east > west else 360 - west + east
+    latitude_span = north - south
+    middle_latitude = (south + north) / 2
+    width_km = (
+        longitude_span
+        * 111.32
+        * abs(math.cos(math.radians(middle_latitude)))
+    )
+    height_km = latitude_span * 111.32
+    if (
+        longitude_span > EXPLORE_MAX_SPAN_DEGREES
+        or latitude_span > EXPLORE_MAX_SPAN_DEGREES
+        or width_km > EXPLORE_MAX_DIMENSION_KM
+        or height_km > EXPLORE_MAX_DIMENSION_KM
+        or width_km * height_km > EXPLORE_MAX_AREA_KM2
+    ):
+        raise HTTPException(
+            status_code=413,
+            detail="Map area is too large; zoom in to explore.",
+        )
+
+    center_longitude = (west + longitude_span / 2 + 180) % 360 - 180
+    return middle_latitude, center_longitude
+
+
+def _explore_bbox_predicate(column, south, west, north, east):
+    if west < east:
+        return (
+            f"ST_Intersects({column}, ST_MakeEnvelope(%s, %s, %s, %s, 4326)::geography)",
+            (west, south, east, north),
+        )
+    return (
+        f"""(
+            ST_Intersects({column}, ST_MakeEnvelope(%s, %s, 180, %s, 4326)::geography)
+            OR ST_Intersects({column}, ST_MakeEnvelope(-180, %s, %s, %s, 4326)::geography)
+        )""",
+        (west, south, north, south, east, north),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -846,6 +997,9 @@ def radar(request: Request):
                     latitude,
                     longitude,
                     position_updated_at,
+                    previous_latitude,
+                    previous_longitude,
+                    previous_position_updated_at,
                     EXTRACT(
                         EPOCH FROM (
                             NOW() - position_updated_at
@@ -885,6 +1039,11 @@ def radar(request: Request):
                         z.current_owner_name,
                         z.region_id,
                         z.region_name,
+                        ST_Y(z.location::geometry) AS latitude,
+                        ST_X(z.location::geometry) AS longitude,
+                        vp.latitude AS player_latitude,
+                        vp.longitude AS player_longitude,
+                        vp.last_seen_at AS player_position_updated_at,
 
                         ROUND(
                             ST_Distance(
@@ -897,6 +1056,9 @@ def radar(request: Request):
 
                     JOIN users u
                         ON u.id = %s
+                    LEFT JOIN visible_players vp
+                        ON vp.turf_user_id = z.current_owner_id
+                        AND vp.last_seen_at >= NOW() - INTERVAL '90 seconds'
 
                     LEFT JOIN user_taken_players utp
                         ON utp.user_id = u.id
@@ -957,6 +1119,8 @@ def radar(request: Request):
                         z.is_ftt_candidate,
                         z.area_name,
                         z.region_name,
+                        ST_Y(z.location::geometry) AS latitude,
+                        ST_X(z.location::geometry) AS longitude,
                         {EFFECTIVE_COUNTRY_SQL} AS effective_country,
                         EXISTS (
                             SELECT 1
@@ -1017,6 +1181,9 @@ def radar(request: Request):
                     SELECT
                         vp.turf_user_id AS turf_id,
                         vp.turf_name AS name,
+                        ST_Y(vp.location::geometry) AS latitude,
+                        ST_X(vp.location::geometry) AS longitude,
+                        vp.last_seen_at AS position_updated_at,
                         ROUND(
                             ST_Distance(
                                 vp.location,
@@ -1121,6 +1288,11 @@ def radar(request: Request):
                           candidate.current_owner_id::TEXT
                         ) AS name,
                         candidate.zone_name,
+                        candidate.player_latitude,
+                        candidate.player_longitude,
+                        candidate.player_position_updated_at,
+                        ST_Y(candidate.location::geometry) AS latitude,
+                        ST_X(candidate.location::geometry) AS longitude,
                         ROUND(ST_Distance(candidate.location, u.location))::INTEGER
                             AS distance_m
                     FROM users u
@@ -1129,8 +1301,14 @@ def radar(request: Request):
                           z.current_owner_id,
                           z.current_owner_name,
                           z.name AS zone_name,
-                          z.location
+                          z.location,
+                          vp.latitude AS player_latitude,
+                          vp.longitude AS player_longitude,
+                          vp.last_seen_at AS player_position_updated_at
                         FROM zones z
+                        LEFT JOIN visible_players vp
+                          ON vp.turf_user_id = z.current_owner_id
+                          AND vp.last_seen_at >= NOW() - INTERVAL '90 seconds'
                         WHERE u.location IS NOT NULL
                           AND z.current_owner_id IS NOT NULL
                           AND z.current_owner_id <> u.turf_user_id
@@ -1167,6 +1345,9 @@ def radar(request: Request):
                         "name": unique_player["name"],
                         "zoneName": unique_player["zone_name"],
                         "distanceM": unique_player["distance_m"],
+                        "latitude": unique_player.get("player_latitude"),
+                        "longitude": unique_player.get("player_longitude"),
+                        "positionUpdatedAt": unique_player.get("player_position_updated_at"),
                     }
 
                 cur.execute(
@@ -1174,6 +1355,9 @@ def radar(request: Request):
                     SELECT
                         candidate.turf_user_id AS turf_id,
                         candidate.turf_name AS name,
+                        ST_Y(candidate.location::geometry) AS latitude,
+                        ST_X(candidate.location::geometry) AS longitude,
+                        candidate.position_updated_at,
                         ROUND(ST_Distance(candidate.location, u.location))::INTEGER
                             AS distance_m
                     FROM users u
@@ -1181,7 +1365,8 @@ def radar(request: Request):
                         SELECT
                             vp.turf_user_id,
                             vp.turf_name,
-                            vp.location
+                            vp.location,
+                            vp.last_seen_at AS position_updated_at
                         FROM visible_players vp
                         WHERE u.location IS NOT NULL
                           AND vp.turf_user_id <> u.turf_user_id
@@ -1205,6 +1390,9 @@ def radar(request: Request):
                         "turfId": assist["turf_id"],
                         "name": assist["name"],
                         "distanceM": assist["distance_m"],
+                        "latitude": assist.get("latitude"),
+                        "longitude": assist.get("longitude"),
+                        "positionUpdatedAt": assist.get("position_updated_at"),
                     }
 
     response = {
@@ -1262,12 +1450,20 @@ def radar(request: Request):
 
             "positionAgeSeconds":
                 user["position_age_seconds"],
+
+            "previousLatitude":
+                user.get("previous_latitude"),
+
+            "previousLongitude":
+                user.get("previous_longitude"),
         },
 
         "summary": {
             "uniquePlayers": len(zones),
             "assistCandidates": len(assist_candidates),
         },
+
+        "searchArea": _build_auto_search_area(user),
 
         "zones": zones[:20],
         "untakenZones": untaken_zones,
@@ -1276,6 +1472,9 @@ def radar(request: Request):
                 "turfId": row["turf_id"],
                 "name": row["name"],
                 "distanceM": row["distance_m"],
+                "latitude": row.get("latitude"),
+                "longitude": row.get("longitude"),
+                "positionUpdatedAt": row.get("position_updated_at"),
             }
             for row in assist_candidates
         ],
@@ -1283,6 +1482,602 @@ def radar(request: Request):
     if nearest is not None:
         response["nearest"] = nearest
     return response
+
+
+@app.get("/api/radar/assist-trail/{turf_user_id}")
+def radar_assist_trail(turf_user_id: int, request: Request):
+    current_user = get_current_user(request)
+    if turf_user_id <= 0:
+        raise HTTPException(status_code=400, detail="Invalid Turf user ID")
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    COALESCE(vp.turf_user_id, ras.candidate_turf_id) AS turf_user_id,
+                    COALESCE(vp.turf_name, ras.candidate_name) AS turf_name,
+                    vp.latitude AS position_latitude,
+                    vp.longitude AS position_longitude,
+                    vp.last_seen_at AS position_updated_at,
+                    previous_zone.id AS previous_zone_id,
+                    previous_zone.name AS previous_zone_name,
+                    previous_zone.latitude AS previous_zone_latitude,
+                    previous_zone.longitude AS previous_zone_longitude,
+                    rt.previous_taken_at,
+                    latest_zone.id AS latest_zone_id,
+                    latest_zone.name AS latest_zone_name,
+                    latest_zone.latitude AS latest_zone_latitude,
+                    latest_zone.longitude AS latest_zone_longitude,
+                    rt.latest_taken_at
+                FROM users u
+                LEFT JOIN visible_players vp
+                    ON vp.turf_user_id = %s
+                   AND vp.last_seen_at >= NOW() - INTERVAL '5 minutes'
+                   AND vp.last_seen_at <= NOW()
+                LEFT JOIN radar_assist_state ras
+                    ON ras.user_id = u.id
+                   AND ras.candidate_turf_id = %s
+                   AND ras.last_seen_at >= NOW() - INTERVAL '5 minutes'
+                   AND ras.last_seen_at <= NOW()
+                LEFT JOIN player_recent_takes rt
+                    ON rt.turf_user_id = COALESCE(
+                        vp.turf_user_id,
+                        ras.candidate_turf_id
+                    )
+                LEFT JOIN zones previous_zone
+                    ON previous_zone.id = rt.previous_zone_id
+                   AND rt.previous_taken_at >= NOW() - INTERVAL '30 minutes'
+                   AND rt.previous_taken_at <= NOW()
+                LEFT JOIN zones latest_zone
+                    ON latest_zone.id = rt.latest_zone_id
+                   AND rt.latest_taken_at >= NOW() - INTERVAL '30 minutes'
+                   AND rt.latest_taken_at <= NOW()
+                WHERE u.id = %s
+                  AND u.radar_enabled = TRUE
+                  AND u.radar_assists = TRUE
+                  AND u.location IS NOT NULL
+                  AND u.turf_user_id <> %s
+                  AND (vp.turf_user_id IS NOT NULL OR ras.candidate_turf_id IS NOT NULL)
+                  AND (
+                      vp.turf_user_id IS NULL
+                      OR ST_DWithin(vp.location, u.location, u.radius_m)
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM user_assisted_players uap
+                      WHERE uap.user_id = u.id
+                        AND uap.other_turf_id = %s
+                  )
+                """,
+                (
+                    turf_user_id,
+                    turf_user_id,
+                    current_user["user_id"],
+                    turf_user_id,
+                    turf_user_id,
+                ),
+            )
+            row = cur.fetchone()
+
+    if not row:
+        raise HTTPException(
+            status_code=404,
+            detail="Assist candidate is no longer available",
+        )
+
+    takeovers = []
+    for slot in ("previous", "latest"):
+        zone_id = row.get(f"{slot}_zone_id")
+        taken_at = row.get(f"{slot}_taken_at")
+        latitude = row.get(f"{slot}_zone_latitude")
+        longitude = row.get(f"{slot}_zone_longitude")
+        if (
+            zone_id is None
+            or taken_at is None
+            or latitude is None
+            or longitude is None
+        ):
+            continue
+        takeovers.append(
+            {
+                "zoneId": zone_id,
+                "zoneName": row.get(f"{slot}_zone_name"),
+                "latitude": latitude,
+                "longitude": longitude,
+                "takenAt": taken_at,
+            }
+        )
+    takeovers.sort(key=lambda item: item["takenAt"])
+
+    return {
+        "player": {
+            "turfId": row["turf_user_id"],
+            "name": row["turf_name"],
+        },
+        "takeovers": takeovers,
+        "position": (
+            {
+                "latitude": row["position_latitude"],
+                "longitude": row["position_longitude"],
+                "updatedAt": row["position_updated_at"],
+            }
+            if row.get("position_latitude") is not None
+            and row.get("position_longitude") is not None
+            and row.get("position_updated_at") is not None
+            else None
+        ),
+    }
+
+
+@app.get("/api/map/explore")
+def explore_map(
+    request: Request,
+    south: float,
+    west: float,
+    north: float,
+    east: float,
+):
+    current_user = get_current_user(request)
+    center_latitude, center_longitude = _validate_explore_bounds(
+        south,
+        west,
+        north,
+        east,
+    )
+    zone_bbox, zone_bbox_params = _explore_bbox_predicate(
+        "z.location",
+        south,
+        west,
+        north,
+        east,
+    )
+    player_bbox, player_bbox_params = _explore_bbox_predicate(
+        "vp.location",
+        south,
+        west,
+        north,
+        east,
+    )
+
+    zone_category_caps = {
+        "unique": EXPLORE_ZONE_CATEGORY_CAP,
+        "untaken": EXPLORE_ZONE_CATEGORY_CAP,
+        "ftt": EXPLORE_ZONE_CATEGORY_CAP,
+        "newArea": EXPLORE_ZONE_CATEGORY_CAP,
+        "newRegion": EXPLORE_ZONE_CATEGORY_CAP,
+        "newCountry": EXPLORE_ZONE_CATEGORY_CAP,
+    }
+    player_category_caps = {
+        "assist": EXPLORE_PLAYER_CATEGORY_CAP,
+    }
+    zone_counts = {
+        category: {"count": 0, "truncated": False}
+        for category in zone_category_caps
+    }
+    player_counts = {
+        category: {"count": 0, "truncated": False}
+        for category in player_category_caps
+    }
+    zones_by_id = {}
+    players_by_id = {}
+    truncated_categories = set()
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    id,
+                    turf_user_id,
+                    radar_enabled,
+                    radar_unique_players,
+                    radar_untaken_zones,
+                    radar_assists,
+                    radar_nearest
+                FROM users
+                WHERE id = %s
+                """,
+                (current_user["user_id"],),
+            )
+            user = cur.fetchone()
+            if not user:
+                raise HTTPException(status_code=404, detail="Radar user not found")
+
+            if (
+                user["radar_unique_players"]
+                or user["radar_untaken_zones"]
+                or user["radar_nearest"]
+            ):
+                zone_query = f"""
+                    WITH selected_user AS MATERIALIZED (
+                        SELECT
+                            id,
+                            turf_user_id,
+                            radar_unique_players,
+                            radar_untaken_zones,
+                            radar_nearest
+                        FROM users
+                        WHERE id = %s
+                    ),
+                    taken_areas AS MATERIALIZED (
+                        SELECT DISTINCT taken_zone.area_id
+                        FROM user_taken_zones utz
+                        JOIN zones taken_zone
+                            ON taken_zone.id = utz.zone_id
+                        JOIN selected_user u
+                            ON u.id = utz.user_id
+                        WHERE taken_zone.area_id IS NOT NULL
+                    ),
+                    zone_data AS MATERIALIZED (
+                        SELECT
+                            z.id AS zone_id,
+                            z.name,
+                            z.latitude,
+                            z.longitude,
+                            z.is_ftt_candidate,
+                            z.area_name,
+                            z.region_name,
+                            z.current_owner_id,
+                            z.current_owner_name,
+                            {EFFECTIVE_COUNTRY_SQL} AS effective_country,
+                            (
+                                u.radar_unique_players
+                                AND z.current_owner_id IS NOT NULL
+                                AND z.current_owner_id <> u.turf_user_id
+                                AND NOT EXISTS (
+                                    SELECT 1
+                                    FROM user_taken_players utp
+                                    WHERE utp.user_id = u.id
+                                      AND utp.opponent_turf_id = z.current_owner_id
+                                )
+                                AND NOT EXISTS (
+                                    SELECT 1
+                                    FROM turfa_taken_players ttp
+                                    WHERE ttp.user_id = u.id
+                                      AND (
+                                          ttp.opponent_turf_id = z.current_owner_id
+                                          OR (
+                                              ttp.opponent_turf_id IS NULL
+                                              AND ttp.opponent_name_normalized =
+                                                  LOWER(z.current_owner_name)
+                                          )
+                                      )
+                                )
+                            ) AS unique_owner,
+                            (
+                                u.radar_untaken_zones
+                                AND NOT EXISTS (
+                                    SELECT 1
+                                    FROM user_taken_zones utz
+                                    WHERE utz.user_id = u.id
+                                      AND utz.zone_id = z.id
+                                )
+                            ) AS untaken,
+                            (
+                                (u.radar_untaken_zones OR u.radar_nearest)
+                                AND z.is_ftt_candidate
+                            ) AS ftt,
+                            (
+                                (u.radar_untaken_zones OR u.radar_nearest)
+                                AND z.area_id IS NOT NULL
+                                AND z.area_name IS NOT NULL
+                                AND NOT EXISTS (
+                                    SELECT 1
+                                    FROM taken_areas ta
+                                    WHERE ta.area_id = z.area_id
+                                )
+                            ) AS new_area,
+                            (
+                                (u.radar_untaken_zones OR u.radar_nearest)
+                                AND z.region_id IS NOT NULL
+                                AND z.region_name IS NOT NULL
+                                AND NOT EXISTS (
+                                    SELECT 1
+                                    FROM user_taken_regions utr
+                                    WHERE utr.user_id = u.id
+                                      AND utr.region_id = z.region_id
+                                )
+                            ) AS new_region,
+                            (
+                                (u.radar_untaken_zones OR u.radar_nearest)
+                                AND {EFFECTIVE_COUNTRY_SQL} IS NOT NULL
+                                AND NOT EXISTS (
+                                    SELECT 1
+                                    FROM user_taken_countries utc
+                                    WHERE utc.user_id = u.id
+                                      AND utc.country = {EFFECTIVE_COUNTRY_SQL}
+                                )
+                            ) AS new_country,
+                            ST_Distance(
+                                z.location,
+                                ST_SetSRID(
+                                    ST_MakePoint(%s, %s),
+                                    4326
+                                )::geography
+                            ) AS center_distance_m
+                        FROM zones z
+                        CROSS JOIN selected_user u
+                        WHERE {zone_bbox}
+                          AND (
+                              (
+                                  u.radar_unique_players
+                                  AND z.current_owner_id IS NOT NULL
+                                  AND z.current_owner_id <> u.turf_user_id
+                                  AND NOT EXISTS (
+                                      SELECT 1
+                                      FROM user_taken_players utp
+                                      WHERE utp.user_id = u.id
+                                        AND utp.opponent_turf_id = z.current_owner_id
+                                  )
+                                  AND NOT EXISTS (
+                                      SELECT 1
+                                      FROM turfa_taken_players ttp
+                                      WHERE ttp.user_id = u.id
+                                        AND (
+                                            ttp.opponent_turf_id = z.current_owner_id
+                                            OR (
+                                                ttp.opponent_turf_id IS NULL
+                                                AND ttp.opponent_name_normalized =
+                                                    LOWER(z.current_owner_name)
+                                            )
+                                        )
+                                  )
+                              )
+                              OR (
+                                  u.radar_untaken_zones
+                                  AND NOT EXISTS (
+                                      SELECT 1
+                                      FROM user_taken_zones utz
+                                      WHERE utz.user_id = u.id
+                                        AND utz.zone_id = z.id
+                                  )
+                              )
+                              OR (
+                                  (u.radar_untaken_zones OR u.radar_nearest)
+                                  AND (
+                                      z.is_ftt_candidate
+                                      OR (
+                                          z.area_id IS NOT NULL
+                                          AND z.area_name IS NOT NULL
+                                          AND NOT EXISTS (
+                                              SELECT 1
+                                              FROM taken_areas ta
+                                              WHERE ta.area_id = z.area_id
+                                          )
+                                      )
+                                      OR (
+                                          z.region_id IS NOT NULL
+                                          AND z.region_name IS NOT NULL
+                                          AND NOT EXISTS (
+                                              SELECT 1
+                                              FROM user_taken_regions utr
+                                              WHERE utr.user_id = u.id
+                                                AND utr.region_id = z.region_id
+                                          )
+                                      )
+                                      OR (
+                                          {EFFECTIVE_COUNTRY_SQL} IS NOT NULL
+                                          AND NOT EXISTS (
+                                              SELECT 1
+                                              FROM user_taken_countries utc
+                                              WHERE utc.user_id = u.id
+                                                AND utc.country = {EFFECTIVE_COUNTRY_SQL}
+                                          )
+                                      )
+                                  )
+                              )
+                          )
+                    ),
+                    category_rows AS (
+                        SELECT
+                            zd.*,
+                            category.category,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY category.category
+                                ORDER BY zd.center_distance_m, zd.zone_id
+                            ) AS category_rank,
+                            COUNT(*) OVER (
+                                PARTITION BY category.category
+                            ) AS category_count
+                        FROM zone_data zd
+                        CROSS JOIN LATERAL (
+                            VALUES
+                                ('unique', zd.unique_owner),
+                                ('untaken', zd.untaken),
+                                ('ftt', zd.ftt),
+                                ('newArea', zd.new_area),
+                                ('newRegion', zd.new_region),
+                                ('newCountry', zd.new_country)
+                        ) AS category(category, is_match)
+                        WHERE category.is_match
+                    )
+                    SELECT *
+                    FROM category_rows
+                    WHERE category_rank <= %s
+                    ORDER BY category, category_rank
+                """
+                cur.execute(
+                    zone_query,
+                    (
+                        user["id"],
+                        center_longitude,
+                        center_latitude,
+                        *zone_bbox_params,
+                        EXPLORE_ZONE_CATEGORY_CAP + 1,
+                    ),
+                )
+                for row in cur.fetchall():
+                    category = row["category"]
+                    cap = zone_category_caps[category]
+                    count = int(row["category_count"])
+                    zone_counts[category] = {
+                        "count": min(count, cap),
+                        "truncated": count > cap,
+                    }
+                    if count > cap:
+                        truncated_categories.add(category)
+                    if row["category_rank"] > cap:
+                        continue
+
+                    zone_id = str(row["zone_id"])
+                    feature = zones_by_id.setdefault(
+                        zone_id,
+                        {
+                            "zoneId": row["zone_id"],
+                            "name": row["name"],
+                            "latitude": row["latitude"],
+                            "longitude": row["longitude"],
+                            "distanceM": round(row["center_distance_m"]),
+                            "areaName": row["area_name"],
+                            "regionName": row["region_name"],
+                            "effectiveCountry": row["effective_country"],
+                            "properties": {
+                                "unique": False,
+                                "untaken": False,
+                                "ftt": False,
+                                "newArea": False,
+                                "newRegion": False,
+                                "newCountry": False,
+                            },
+                        },
+                    )
+                    feature["properties"]["unique"] |= bool(row["unique_owner"])
+                    feature["properties"]["untaken"] |= bool(row["untaken"])
+                    feature["properties"]["ftt"] |= bool(row["ftt"])
+                    feature["properties"]["newArea"] |= bool(row["new_area"])
+                    feature["properties"]["newRegion"] |= bool(row["new_region"])
+                    feature["properties"]["newCountry"] |= bool(row["new_country"])
+
+            if user["radar_enabled"] and user["radar_assists"]:
+                player_query = f"""
+                    WITH selected_user AS MATERIALIZED (
+                        SELECT
+                            id,
+                            turf_user_id,
+                            radar_enabled,
+                            radar_assists
+                        FROM users
+                        WHERE id = %s
+                    ),
+                    player_data AS MATERIALIZED (
+                        SELECT
+                            vp.turf_user_id,
+                            vp.turf_name AS name,
+                            vp.latitude,
+                            vp.longitude,
+                            vp.last_seen_at,
+                            (
+                                u.radar_enabled
+                                AND u.radar_assists
+                                AND NOT EXISTS (
+                                    SELECT 1
+                                    FROM user_assisted_players uap
+                                    WHERE uap.user_id = u.id
+                                      AND uap.other_turf_id = vp.turf_user_id
+                                )
+                            ) AS assist,
+                            ST_Distance(
+                                vp.location,
+                                ST_SetSRID(
+                                    ST_MakePoint(%s, %s),
+                                    4326
+                                )::geography
+                            ) AS center_distance_m
+                        FROM visible_players vp
+                        CROSS JOIN selected_user u
+                        WHERE vp.turf_user_id <> u.turf_user_id
+                          AND vp.last_seen_at >= NOW() - INTERVAL '90 seconds'
+                          AND {player_bbox}
+                          AND u.radar_assists
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM user_assisted_players uap
+                              WHERE uap.user_id = u.id
+                                AND uap.other_turf_id = vp.turf_user_id
+                          )
+                    ),
+                    category_rows AS (
+                        SELECT
+                            pd.*,
+                            category.category,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY category.category
+                                ORDER BY pd.center_distance_m, pd.turf_user_id
+                            ) AS category_rank,
+                            COUNT(*) OVER (
+                                PARTITION BY category.category
+                            ) AS category_count
+                        FROM player_data pd
+                        CROSS JOIN LATERAL (
+                            VALUES ('assist', pd.assist)
+                        ) AS category(category, is_match)
+                        WHERE category.is_match
+                    )
+                    SELECT *
+                    FROM category_rows
+                    WHERE category_rank <= %s
+                    ORDER BY category, category_rank
+                """
+                cur.execute(
+                    player_query,
+                    (
+                        user["id"],
+                        center_longitude,
+                        center_latitude,
+                        *player_bbox_params,
+                        EXPLORE_PLAYER_CATEGORY_CAP + 1,
+                    ),
+                )
+                for row in cur.fetchall():
+                    category = row["category"]
+                    cap = player_category_caps[category]
+                    count = int(row["category_count"])
+                    player_counts[category] = {
+                        "count": min(count, cap),
+                        "truncated": count > cap,
+                    }
+                    if count > cap:
+                        truncated_categories.add(category)
+                    if row["category_rank"] > cap:
+                        continue
+
+                    turf_id = str(row["turf_user_id"])
+                    feature = players_by_id.setdefault(
+                        turf_id,
+                        {
+                            "turfId": row["turf_user_id"],
+                            "name": row["name"],
+                            "latitude": row["latitude"],
+                            "longitude": row["longitude"],
+                            "lastSeenAt": row["last_seen_at"],
+                            "distanceM": round(row["center_distance_m"]),
+                            "properties": {
+                                "assist": False,
+                            },
+                        },
+                    )
+                    feature["properties"]["assist"] |= bool(row["assist"])
+
+    return {
+        "zones": list(zones_by_id.values()),
+        "players": list(players_by_id.values()),
+        "summary": {
+            "uniqueZones": zone_counts["unique"],
+            "assists": player_counts["assist"],
+            "untaken": zone_counts["untaken"],
+            "ftt": zone_counts["ftt"],
+            "newAreas": zone_counts["newArea"],
+            "newRegions": zone_counts["newRegion"],
+            "newCountries": zone_counts["newCountry"],
+        },
+        "truncated": bool(truncated_categories),
+        "truncatedCategories": sorted(truncated_categories),
+        "maxFeatures": (
+            EXPLORE_ZONE_CATEGORY_CAP * len(zone_category_caps)
+            + EXPLORE_PLAYER_CATEGORY_CAP * len(player_category_caps)
+        ),
+    }
 
 
 # ---------------------------------------------------------------------------

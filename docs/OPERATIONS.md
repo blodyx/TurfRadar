@@ -19,7 +19,63 @@ cd ~/TurfRadar
 ./deploy.sh
 ```
 
-`frontend/` is source; `/var/www/turfradar/` is deployed output.
+`frontend/` is source. `deploy.sh` publishes complete releases under
+`/var/www/turfradar-releases/`, versioned JS/CSS under
+`/var/www/turfradar-assets/`, and atomically switches
+`/var/www/turfradar-releases/current` to the active release. The Caddy cache
+proposal is in [caddy-turfradar-cache.patch](./caddy-turfradar-cache.patch);
+it is not applied automatically.
+
+### PWA frontend updates
+
+The frontend version is a 16-character SHA-256-derived identifier over the
+frontend source files. `deploy.sh` writes it to `version.json`, rewrites local
+JS/CSS references to `/turfradar/assets/<version>/...`, and validates every
+local reference before publishing. Versioned asset directories are retained
+so an already-open page can still request assets from its own release.
+
+For the first rollout:
+
+1. Run `./deploy.sh`. This prepares and publishes a release but does not
+   change the existing Caddy configuration. It does not run database
+   migrations.
+2. Review `docs/caddy-turfradar-cache.patch`. It changes only the
+   `/turfradar/` static-file handlers in `/etc/caddy/Caddyfile`; it leaves
+   other site handlers and `/turfradar/api/*` unchanged.
+3. Apply the Caddy change manually, validate it with
+   `sudo caddy validate --config /etc/caddy/Caddyfile`, then reload Caddy with
+   `sudo systemctl reload caddy`.
+4. For later releases, run `./deploy.sh`; no Caddy change is needed.
+
+Do not run the deployment script just to test its frontend preparation. Use
+`./deploy.sh --dry-run`; it builds, rewrites, validates, and switches a
+temporary release without starting services or writing under `/var/www`.
+
+The shared `version-check.js` checks on page load, when a page returns to the
+foreground, and every seven minutes while visible. It reads `version.json`
+with cache disabled and presents a non-blocking update bar when the versions
+differ. **Uppdatera** checks again and reloads the same URL. It does not clear
+browser storage, cookies, or service-worker registrations. The existing
+`service-worker.js` push and notification-click handlers are unchanged.
+
+Read-only production checks after rollout:
+
+```bash
+curl -fsSI https://farstad.se/turfradar/
+curl -fsSI https://farstad.se/turfradar/service-worker.js
+curl -fsSI https://farstad.se/turfradar/manifest.webmanifest
+curl -fsSI https://farstad.se/turfradar/version.json
+curl -fsS https://farstad.se/turfradar/version.json
+```
+
+The expected policies are `no-cache` for HTML, the service worker, and the
+manifest; `no-store` for `version.json`; and a one-year public cache for
+versioned assets (without `immutable`). To check a versioned resource:
+
+```bash
+VERSION="$(curl -fsS https://farstad.se/turfradar/version.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+curl -fsSI "https://farstad.se/turfradar/assets/$VERSION/app.js"
+```
 
 For a deliberately limited API-only rebuild:
 

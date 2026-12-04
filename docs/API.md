@@ -34,6 +34,7 @@ Magic-link verification and challenge claim are single-use. Verification/challen
 ### Radar/settings
 
 - `GET /api/radar`
+- `GET /api/radar/assist-trail/{turf_user_id}`
 - `PATCH /api/settings`
 
 The authenticated user comes from the session. `radarEnabled` controls active radar scanning. `pushEnabled` independently enables or suppresses all push delivery; `pushAssists` independently controls Assist notifications, subject to the global setting.
@@ -61,6 +62,8 @@ The Turfa import module handles imported Turfer-vs-Turfer history. Imported data
 - `GET /api/import/turfa/status` includes registered-player, observed-relation and manual-relation counts alongside the existing raw assist-event history.
 
 `user_assists` remains the deduplicated raw event history. `user_assisted_players` is the indexed relation used for candidate exclusion; manual origin is retained if a later observed event updates the same relation, and `assist_count` tracks observed events. The location worker keeps only a short-lived current snapshot in `visible_players`; it is not a position-history table. Assist uses the normal `radius_m` circle even when radar mode is Auto.
+
+The assist-trail endpoint is restricted to assist candidates recently visible to the authenticated user. It returns a visible position only when at most five minutes old, and at most two recent takeover observations (30-minute age limit). Takeovers are retained in `player_recent_takes`, which stores only the latest two zone IDs/timestamps per Turf user; zone names and coordinates are joined from `zones`. Migration `029_create_player_recent_takes.sql` can seed one take from current zone ownership; a second becomes available as new feed events arrive. Apply the migration before using the endpoint.
 
 ### Untaken geography import
 
