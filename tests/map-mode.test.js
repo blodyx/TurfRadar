@@ -20,9 +20,9 @@ test("manual drag and zoom enter explore while programmatic moves are suppressed
     assert.match(mapSource, /manualMoveDetected = true/);
     assert.match(mapSource, /const wasProgrammaticMove = Date\.now\(\) < programmaticMoveUntil/);
     assert.match(mapSource, /setMapMode\("explore"\)/);
-    assert.match(mapSource, /runProgrammaticMove\(\(\) => \{\s*map\.setView/);
-    assert.match(mapSource, /runProgrammaticMove\(\(\) => \{\s*map\.fitBounds/);
-    assert.match(mapSource, /runProgrammaticMove\(\(\) => \{\s*map\.panTo/);
+    assert.match(mapSource, /runProgrammaticMove\(\(\) =\> \{\s*map\.setView/);
+    assert.match(mapSource, /runProgrammaticMove\(\(\) =\> \{\s*map\.fitBounds/);
+    assert.match(mapSource, /runProgrammaticMove\(\(\) =\> \{\s*map\.panTo/);
     assert.match(mapSource, /map\.setView\(/);
     assert.match(mapSource, /map\.fitBounds\(/);
     assert.match(mapSource, /map\.panTo\(/);
@@ -46,7 +46,7 @@ test("explore result summary is below the map and compact", () => {
     const summaryIndex = mapHtml.indexOf('id="explore-summary"');
     assert.ok(mapIndex >= 0);
     assert.ok(summaryIndex > mapIndex);
-    assert.match(mapSource, /\.filter\(\(\[, value\]\) => Number\(value\?\.count \|\| 0\) > 0\)/);
+    assert.match(mapSource, /\.filter\(\(\[, value\]\) =\> Number\(value\?\.count \|\| 0\) > 0\)/);
     assert.match(mapSource, /Inga valda möjligheter hittades i kartområdet/);
     assert.match(mapSource, /Fler träffar finns i området\. Zooma in för att se dem/);
 });
@@ -68,22 +68,30 @@ test("list and map filters use the shared interest order and preserve separate k
         assert.ok(index > previous, `missing or out-of-order list filter: ${label}`);
         previous = index;
     }
-    assert.ok(listHtml.indexOf(">Närmaste<") > previous);
     assert.match(mapSource, /\["unique", "UT"\]/);
     assert.match(mapSource, /\["assist", "Assist"\]/);
     assert.match(mapSource, /RADAR_FILTERS_KEY/);
     assert.match(mapSource, /EXPLORE_FILTERS_KEY/);
 });
 
+test("Nearest is no longer a List filter and is reachable on Profile from both views", () => {
+    const listHtml = fs.readFileSync(path.join(frontend, "index.html"), "utf8");
+    const profileHtml = fs.readFileSync(path.join(frontend, "profile.html"), "utf8");
+    assert.doesNotMatch(listHtml, /data-list-filter="nearest"/);
+    assert.match(listHtml, /href="\/turfradar\/profile\.html">Profil</);
+    assert.match(mapHtml, /href="\/turfradar\/profile\.html">Profil</);
+    assert.match(profileHtml, /id="refresh-nearest"/);
+});
+
 test("list geography filters are independent and preserve existing filter defaults", () => {
     assert.match(listSource, /newArea: false/);
     assert.match(listSource, /newRegion: false/);
     assert.match(listSource, /newCountry: false/);
-    assert.match(listSource, /\{\ \.\.\.DEFAULT_LIST_FILTERS, \.\.\.saved \}/);
+    assert.match(listSource, /\{ \.\.\.DEFAULT_LIST_FILTERS, \.\.\.saved \}/);
     assert.match(listSource, /function renderGeographyZones/);
-    assert.match(listSource, /zone => Boolean\(zone\.area_name && !zone\.area_taken\)/);
-    assert.match(listSource, /zone => Boolean\(zone\.region_name && !zone\.region_taken\)/);
-    assert.match(listSource, /zone => Boolean\(zone\.effective_country && !zone\.country_taken\)/);
+    assert.match(listSource, /zone =\> Boolean\(zone\.area_name && !zone\.area_taken\)/);
+    assert.match(listSource, /zone =\> Boolean\(zone\.region_name && !zone\.region_taken\)/);
+    assert.match(listSource, /zone =\> Boolean\(zone\.effective_country && !zone\.country_taken\)/);
 });
 
 test("radar navigation name and full search-area fitting are implemented", () => {
