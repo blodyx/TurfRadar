@@ -10,6 +10,7 @@ from app.turfa_import import register_turfa_import_routes
 from app.untaken_import import register_untaken_import_routes
 from app.assist_import import register_assist_import_routes
 from app.admin import register_admin_routes
+from app.profile import register_profile_routes
 from datetime import datetime, timedelta, timezone
 from cryptography.hazmat.primitives import serialization
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -972,6 +973,10 @@ def claim_auth(
 
 @app.get("/api/radar")
 def radar(request: Request):
+    return _radar_response(request)
+
+
+def _radar_response(request: Request, *, include_nearest=False):
     current_user = get_current_user(request)
 
     with get_connection() as conn:
@@ -1029,7 +1034,7 @@ def radar(request: Request):
                 )
 
             zones = []
-            if user["radar_unique_players"]:
+            if not include_nearest and user["radar_unique_players"]:
                 cur.execute(
                     """
                     SELECT
@@ -1110,7 +1115,7 @@ def radar(request: Request):
                 zones = cur.fetchall()
 
             untaken_zones = []
-            if user["radar_untaken_zones"]:
+            if not include_nearest and user["radar_untaken_zones"]:
                 cur.execute(
                     f"""
                     SELECT
@@ -1175,7 +1180,7 @@ def radar(request: Request):
                 untaken_zones = cur.fetchall()
 
             assist_candidates = []
-            if user["radar_assists"] and user["radar_enabled"]:
+            if not include_nearest and user["radar_assists"] and user["radar_enabled"]:
                 cur.execute(
                     """
                     SELECT
@@ -1216,7 +1221,7 @@ def radar(request: Request):
                 assist_candidates = cur.fetchall()
 
             nearest = None
-            if user["radar_nearest"]:
+            if include_nearest:
                 nearest = {
                     "uniquePlayer": None,
                     "assist": None,
@@ -1288,6 +1293,7 @@ def radar(request: Request):
                           candidate.current_owner_id::TEXT
                         ) AS name,
                         candidate.zone_name,
+                        candidate.zone_id,
                         candidate.player_latitude,
                         candidate.player_longitude,
                         candidate.player_position_updated_at,
@@ -1301,6 +1307,7 @@ def radar(request: Request):
                           z.current_owner_id,
                           z.current_owner_name,
                           z.name AS zone_name,
+                          z.id AS zone_id,
                           z.location,
                           vp.latitude AS player_latitude,
                           vp.longitude AS player_longitude,
@@ -1344,6 +1351,9 @@ def radar(request: Request):
                         "turfId": unique_player["turf_id"],
                         "name": unique_player["name"],
                         "zoneName": unique_player["zone_name"],
+                        "zoneId": unique_player["zone_id"],
+                        "zoneLatitude": unique_player.get("latitude"),
+                        "zoneLongitude": unique_player.get("longitude"),
                         "distanceM": unique_player["distance_m"],
                         "latitude": unique_player.get("player_latitude"),
                         "longitude": unique_player.get("player_longitude"),
@@ -2341,3 +2351,10 @@ def push_subscribe(
         "status": "subscribed",
     }
 
+
+register_profile_routes(
+    app,
+    get_connection,
+    get_current_user,
+    lambda request: _radar_response(request, include_nearest=True),
+)
