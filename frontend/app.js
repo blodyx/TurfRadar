@@ -225,7 +225,6 @@ const DEFAULT_LIST_FILTERS = {
     newArea: false,
     newRegion: false,
     newCountry: false,
-    nearest: true,
 };
 
 function loadListFilters() {
@@ -248,7 +247,7 @@ function renderListFilterControls(filters) {
     document.querySelectorAll("[data-list-filter]").forEach(input => {
         input.checked = Boolean(filters[input.dataset.listFilter]);
     });
-    const count = Object.values(filters).filter(Boolean).length;
+    const count = Object.keys(DEFAULT_LIST_FILTERS).filter(key => Boolean(filters[key])).length;
     elements["list-filter-count"].textContent = String(count);
 }
 
