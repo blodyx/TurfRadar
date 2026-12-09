@@ -136,6 +136,27 @@ test("missing position leaves history visible, and retry recovers nearest", asyn
     assert.equal(h.elements.get("profile-nearest").children.length, 7);
 });
 
+test("Nearest zone cards restore taken geography colors and accessible labels", async () => {
+    const data = structuredClone(emptyNearest);
+    data.nearest.untakenZone = {
+        name: "Testzon", zoneId: 7, distanceM: 500,
+        areaName: "Umeå", areaTaken: true,
+        regionName: "Västerbotten", regionTaken: false,
+        effectiveCountry: "SE", countryTaken: true,
+    };
+    data.nearest.assist = { name: "Turfare", distanceM: 500 };
+    const h = harness(async url => ok(url.endsWith("/nearest") ? data : profile));
+    await tick();
+    const cards = h.elements.get("profile-nearest").children;
+    const tags = cards[2].children[0].children.find(node => node.className === "zone-scopes").children;
+    assert.deepEqual(tags.map(tag => [tag.textContent, tag.className, tag.attributes["aria-label"]]), [
+        ["Umeå", "scope-tag taken", "Kommun: Umeå – tagen"],
+        ["Västerbotten", "scope-tag untaken", "Region: Västerbotten – inte registrerad som tagen"],
+        ["Sverige", "scope-tag taken", "Land: Sverige – tagen"],
+    ]);
+    assert.equal(cards[1].children[0].children.some(node => node.className === "zone-scopes"), false);
+});
+
 test("expired session returns to explicit List login, not remembered Radar", async () => {
     const h = harness(async () => ({ ok: false, status: 401 }));
     await tick();

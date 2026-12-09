@@ -1938,6 +1938,11 @@ def explore_map(
                             "latitude": row["latitude"],
                             "longitude": row["longitude"],
                             "distanceM": round(row["center_distance_m"]),
+                            "currentOwnerName": (
+                                row.get("current_owner_name") or str(row["current_owner_id"])
+                                if row.get("unique_owner") and row.get("current_owner_id") is not None
+                                else None
+                            ),
                             "areaName": row["area_name"],
                             "regionName": row["region_name"],
                             "effectiveCountry": row["effective_country"],
@@ -2092,6 +2097,51 @@ def explore_map(
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
+
+@app.get("/api/settings")
+def read_settings(request: Request, response: Response):
+    current_user = get_current_user(request)
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    radius_m,
+                    radar_enabled,
+                    radar_mode,
+                    radar_unique_players,
+                    radar_untaken_zones,
+                    radar_assists,
+                    radar_nearest,
+                    push_enabled,
+                    push_assists,
+                    push_unique_players,
+                    push_ftt,
+                    push_untaken_zones
+                FROM users
+                WHERE id = %s
+                """,
+                (current_user["user_id"],),
+            )
+            row = cur.fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Radar user not found")
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "radiusM": row["radius_m"],
+        "radarEnabled": row["radar_enabled"],
+        "radarMode": row["radar_mode"],
+        "radarUniquePlayers": row["radar_unique_players"],
+        "radarUntakenZones": row["radar_untaken_zones"],
+        "radarAssists": row["radar_assists"],
+        "radarNearest": row["radar_nearest"],
+        "pushEnabled": row["push_enabled"],
+        "pushAssists": row["push_assists"],
+        "pushUniquePlayers": row["push_unique_players"],
+        "pushFtt": row["push_ftt"],
+        "pushUntakenZones": row["push_untaken_zones"],
+    }
+
 
 @app.patch("/api/settings")
 def update_settings(
@@ -2305,6 +2355,30 @@ def push_public_key():
     return {
         "publicKey": get_vapid_public_key(),
     }
+
+class PushDeviceStatusRequest(BaseModel):
+    endpoint: str
+
+
+@app.post("/api/push/device-status")
+def push_device_status(
+    payload: PushDeviceStatusRequest, request: Request, response: Response,
+):
+    current_user = get_current_user(request)
+    response.headers["Cache-Control"] = "no-store"
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM push_subscriptions
+                    WHERE user_id = %s AND endpoint = %s
+                ) AS registered
+                """,
+                (current_user["user_id"], payload.endpoint),
+            )
+            return {"registered": cur.fetchone()["registered"]}
+
 
 @app.post("/api/push/subscribe")
 def push_subscribe(

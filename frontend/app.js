@@ -7,7 +7,6 @@ const API_BASE = "/turfradar/api";
 const AUTO_REFRESH_MS = 30_000;
 const CLAIM_POLL_MS = 3_000;
 const CHALLENGE_KEY = "turfradar-login-challenge";
-const SETTINGS_VISIBLE_KEY = "turfradar-settings-visible";
 const AUTO_REFRESH_KEY = "turfradar-auto-refresh";
 const MAP_TARGET_KEY = "turfradar-map-target";
 const MAP_MODE_KEY = "turfradar-map-mode";
@@ -32,12 +31,9 @@ window.addEventListener("appinstalled", () => {
 
 const elementIds = [
     "notice", "player-count", "player-label", "zone-count", "zone-label", "zones",
-    "profile-name", "profile-meta", "radar-enabled", "auto-refresh", "refresh-now",
-    "enable-push", "push-status", "last-refresh", "auth-card", "auth-form",
-    "auth-email", "auth-submit", "auth-status", "radar-app", "toggle-settings", "install-app",
-    "push-enabled", "push-unique-players", "push-ftt", "push-untaken-zones",
-    "push-assists",
-    "settings-panel", "logout", "assist-candidates", "nearest-results",
+    "auto-refresh", "refresh-now", "last-refresh", "auth-card", "auth-form",
+    "auth-email", "auth-submit", "auth-status", "radar-app", "install-app",
+    "assist-candidates", "nearest-results",
     "assist-summary-divider",
     "assist-count", "assist-label",
     "untaken-zones", "radar-summary", "player-count", "player-label",
@@ -197,26 +193,6 @@ function showRadar() {
     elements["radar-app"].hidden = false;
 }
 
-function setSettingsVisible(visible) {
-    elements["settings-panel"].hidden = !visible;
-    elements["toggle-settings"].setAttribute("aria-expanded", String(visible));
-    localStorage.setItem(SETTINGS_VISIBLE_KEY, String(visible));
-}
-
-function updateRadiusButtons(radiusM, radarMode = "radius") {
-    document.querySelectorAll("[data-radius]").forEach(button => {
-        const active = radarMode === "radius" && Number(button.dataset.radius) === radiusM;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", String(active));
-    });
-
-    document.querySelectorAll('[data-mode="auto"]').forEach(button => {
-        const active = radarMode === "auto";
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", String(active));
-    });
-}
-
 const DEFAULT_LIST_FILTERS = {
     unique: true,
     assist: true,
@@ -259,12 +235,6 @@ function setListFilterPanelVisible(visible) {
 // -----------------------------------------------------------------------------
 // Radar rendering
 // -----------------------------------------------------------------------------
-function renderProfile(user) {
-    elements["profile-name"].textContent = user.name;
-    const rangeText = user.radarMode === "auto" ? "Auto" : `radie ${formatDistance(user.radiusM)}`;
-    elements["profile-meta"].textContent = `Position ${formatAge(user.positionAgeSeconds)} · ${rangeText}`;
-}
-
 function groupZonesByOwner(zones) {
     const groups = new Map();
 
@@ -727,14 +697,6 @@ async function loadRadar() {
                 ? untakenZones.filter(zone => Boolean(zone.is_ftt_candidate))
                 : [];
 
-        elements["radar-enabled"].checked = Boolean(data.user.radarEnabled);
-        elements["push-enabled"].checked = Boolean(data.user.pushEnabled);
-        elements["push-unique-players"].checked = Boolean(data.user.pushUniquePlayers);
-        elements["push-ftt"].checked = Boolean(data.user.pushFtt);
-        elements["push-untaken-zones"].checked = Boolean(data.user.pushUntakenZones);
-        elements["push-assists"].checked = Boolean(data.user.pushAssists);
-        updateRadiusButtons(data.user.radiusM, data.user.radarMode);
-        renderProfile(data.user);
         renderSummary(
             groupZonesByOwner(zones),
             zones,
@@ -802,67 +764,11 @@ async function loadRadar() {
 // -----------------------------------------------------------------------------
 // User settings and push notifications
 // -----------------------------------------------------------------------------
-async function updateSettings(payload) {
-    return requestJson(`${API_BASE}/settings`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-    });
-}
-
 function configureAutoRefresh() {
     if (refreshTimer) clearInterval(refreshTimer);
     refreshTimer = elements["auto-refresh"].checked
         ? setInterval(loadRadar, AUTO_REFRESH_MS)
         : null;
-}
-
-function urlBase64ToUint8Array(value) {
-    const padding = "=".repeat((4 - value.length % 4) % 4);
-    const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
-    return Uint8Array.from([...atob(base64)].map(char => char.charCodeAt(0)));
-}
-
-async function enablePushNotifications() {
-    if (!("Notification" in window) || !("serviceWorker" in navigator)) {
-        elements["push-status"].textContent = "Den här webbläsaren stödjer inte pushnotiser";
-        return;
-    }
-
-    elements["enable-push"].disabled = true;
-    elements["push-status"].textContent = "Aktiverar notiser...";
-
-    try {
-        if (await Notification.requestPermission() !== "granted") {
-            elements["push-status"].textContent = "Notiser tilläts inte";
-            elements["enable-push"].disabled = false;
-            return;
-        }
-
-        const registration = await navigator.serviceWorker.ready;
-        const key = await requestJson(`${API_BASE}/push/public-key`);
-        let subscription = await registration.pushManager.getSubscription();
-
-        if (!subscription) {
-            subscription = await registration.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: urlBase64ToUint8Array(key.publicKey)
-            });
-        }
-
-        await requestJson(`${API_BASE}/push/subscribe`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(subscription.toJSON())
-        });
-
-        elements["push-status"].textContent = "Notiser aktiverade";
-        elements["enable-push"].textContent = "Notiser aktiverade";
-    } catch (error) {
-        console.error(error);
-        elements["push-status"].textContent = "Kunde inte aktivera notiser";
-        elements["enable-push"].disabled = false;
-    }
 }
 
 // -----------------------------------------------------------------------------
@@ -963,23 +869,6 @@ async function handleEmailVerification() {
     }
 }
 
-async function logout() {
-    try {
-        await requestJson(`${API_BASE}/auth/logout`, { method: "POST" });
-    } catch (error) {
-        console.error(error);
-    }
-
-    localStorage.removeItem(CHALLENGE_KEY);
-    if (claimTimer) clearInterval(claimTimer);
-    if (refreshTimer) clearInterval(refreshTimer);
-    claimTimer = refreshTimer = null;
-    clearNotice();
-    elements["auth-email"].value = "";
-    elements["auth-submit"].disabled = false;
-    showAuth("Du är utloggad.");
-}
-
 // -----------------------------------------------------------------------------
 // Event binding and startup
 // -----------------------------------------------------------------------------
@@ -1036,104 +925,27 @@ function bindEvents() {
         window.location.assign(`/turfradar/map.html?view=${mapMode}`);
     });
 
-    document.querySelectorAll("[data-radius]").forEach(button => {
-        button.addEventListener("click", async () => {
-            button.disabled = true;
-            try {
-                await updateSettings({ radiusM: Number(button.dataset.radius), radarMode: "radius" });
-                await loadRadar();
-            } finally {
-                button.disabled = false;
-            }
-        });
-    });
-    document.querySelectorAll('[data-mode="auto"]').forEach(button => {
-        button.addEventListener("click", async () => {
-            button.disabled = true;
-            try {
-                await updateSettings({ radarMode: "auto" });
-                await loadRadar();
-            } finally {
-                button.disabled = false;
-            }
-        });
-    });
-
-    elements["radar-enabled"].addEventListener("change", async () => {
-        const enabled = elements["radar-enabled"].checked;
-        try {
-            await updateSettings({ radarEnabled: enabled });
-            await loadRadar();
-        } catch {
-            elements["radar-enabled"].checked = !enabled;
-        }
-    });
-
-    elements["push-enabled"].addEventListener("change", async () => {
-        const enabled = elements["push-enabled"].checked;
-        try {
-            await updateSettings({ pushEnabled: enabled });
-            await loadRadar();
-        } catch {
-            elements["push-enabled"].checked = !enabled;
-        }
-    });
-
-    elements["push-unique-players"].addEventListener("change", async () => {
-        const enabled = elements["push-unique-players"].checked;
-        try {
-            await updateSettings({ pushUniquePlayers: enabled });
-            await loadRadar();
-        } catch {
-            elements["push-unique-players"].checked = !enabled;
-        }
-    });
-
-    elements["push-ftt"].addEventListener("change", async () => {
-        const enabled = elements["push-ftt"].checked;
-        try {
-            await updateSettings({ pushFtt: enabled });
-            await loadRadar();
-        } catch {
-            elements["push-ftt"].checked = !enabled;
-        }
-    });
-
-    elements["push-untaken-zones"].addEventListener("change", async () => {
-        const enabled = elements["push-untaken-zones"].checked;
-        try {
-            await updateSettings({ pushUntakenZones: enabled });
-            await loadRadar();
-        } catch {
-            elements["push-untaken-zones"].checked = !enabled;
-        }
-    });
-
-    elements["push-assists"].addEventListener("change", async () => {
-        const enabled = elements["push-assists"].checked;
-        try {
-            await updateSettings({ pushAssists: enabled });
-            await loadRadar();
-        } catch {
-            elements["push-assists"].checked = !enabled;
-        }
-    });
-
     elements["auto-refresh"].addEventListener("change", () => {
         localStorage.setItem(AUTO_REFRESH_KEY, String(elements["auto-refresh"].checked));
         configureAutoRefresh();
     });
 
     elements["refresh-now"].addEventListener("click", loadRadar);
-    elements["enable-push"].addEventListener("click", enablePushNotifications);
     elements["install-app"].addEventListener("click", installApp);
-    elements["toggle-settings"].addEventListener("click", () => {
-        setSettingsVisible(elements["settings-panel"].hidden);
-    });
-    elements.logout.addEventListener("click", logout);
 }
 
 async function initialize() {
+    // Retire the legacy shared controls, retaining only this view's refresh tools.
+    const oldPanel = document.getElementById("settings-panel");
+    const tools = document.createElement("details");
+    tools.className = "card";
+    append(tools, "summary", "", "Listalternativ");
+    tools.append(
+        oldPanel.querySelector('label[for="auto-refresh"]'),
+        oldPanel.querySelector("#refresh-now"),
+        oldPanel.querySelector("#last-refresh").parentElement
+    );
+    oldPanel.replaceWith(tools);
     cacheElements();
     bindEvents();
 
@@ -1151,7 +963,6 @@ async function initialize() {
         elements["auto-refresh"].checked = savedAutoRefresh === "true";
     }
 
-    setSettingsVisible(localStorage.getItem(SETTINGS_VISIBLE_KEY) === "true");
     configureAutoRefresh();
 
     if ("serviceWorker" in navigator) {
@@ -1168,16 +979,17 @@ async function initialize() {
         const lastView = localStorage.getItem(LAST_VIEW_KEY);
         const requestedView = new URL(location.href).searchParams.get("view");
         const requestedSettings = new URL(location.href).searchParams.get("settings") === "1";
+        if (requestedSettings) {
+            window.location.replace("/turfradar/settings.html");
+            return;
+        }
         if (requestedView === "list") {
-            localStorage.setItem(LAST_VIEW_KEY, "list");
-        } else if (requestedSettings) {
             localStorage.setItem(LAST_VIEW_KEY, "list");
         } else if (!requestedView && (lastView === "radar" || lastView === "explore")) {
             window.location.replace("/turfradar/map.html?view=radar");
             return;
         }
         showRadar();
-        if (requestedSettings) setSettingsVisible(true);
         await loadRadar();
         return;
     }
@@ -1187,4 +999,7 @@ async function initialize() {
     if (pendingChallenge) startClaimPolling(pendingChallenge);
 }
 
+window.addEventListener("pageshow", event => {
+    if (event.persisted && elements["radar-app"] && !elements["radar-app"].hidden) loadRadar();
+});
 document.addEventListener("DOMContentLoaded", initialize);

@@ -155,6 +155,29 @@
         });
     }
 
+    const regionNames = new Intl.DisplayNames(["sv-SE"], { type: "region" });
+
+    function renderGeography(info, item) {
+        const country = item.effectiveCountry;
+        const countryName = typeof country === "string" && /^[a-z]{2}$/i.test(country)
+            ? regionNames.of(country.toUpperCase()) || country : country;
+        const entries = [
+            ["Kommun", item.areaName, item.areaTaken],
+            ["Region", item.regionName, item.regionTaken],
+            ["Land", countryName, item.countryTaken],
+        ].filter(([, name, taken]) => name && typeof taken === "boolean");
+        if (!entries.length) return;
+
+        const scopes = append(info, "div", "", "zone-scopes");
+        for (const [label, name, taken] of entries) {
+            const tag = append(scopes, "span", name, `scope-tag ${taken ? "taken" : "untaken"}`);
+            const description = `${label}: ${name} – ${taken ? "tagen" : "inte registrerad som tagen"}`;
+            tag.title = description;
+            tag.setAttribute("role", "img");
+            tag.setAttribute("aria-label", description);
+        }
+    }
+
     function renderNearest(data) {
         nearestElement.replaceChildren();
         const definitions = [
@@ -173,6 +196,7 @@
             }
             append(info, "h3", item.name);
             if (item.zoneName) append(info, "p", `Zon: ${item.zoneName}`);
+            renderGeography(info, item);
             append(card, "span", distance(item.distanceM), "distance");
             if (key === "uniquePlayer") {
                 // UT is a zone-owner relationship: navigate to the zone,

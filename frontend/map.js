@@ -60,7 +60,6 @@
     let ghostTrailRequestController = null;
     let programmaticMoveUntil = 0;
     let manualMoveDetected = false;
-    let mapSettingsRequestPending = false;
     let radarViewportSignatureValue = null;
 
     function showNotice(message, kind) {
@@ -586,6 +585,9 @@
             }
             const marker = zones.get(id);
             marker.badges.add(category);
+            if (category === "UT") {
+                marker.ownerName = zone.current_owner_name || String(zone.current_owner_id ?? "Okänd turfare");
+            }
             if (zone.is_ftt_candidate || zone.isFttCandidate) {
                 marker.isFttCandidate = true;
                 marker.badges.add("FTT");
@@ -641,7 +643,7 @@
         return null;
     }
 
-    function popupContent(marker) {
+    function popupContent(marker, category) {
         const badges = Array.from(marker.badges)
             .map(badge => `<span class="map-badge">${escapeHtml(badge)}</span>`)
             .join("");
@@ -652,8 +654,11 @@
             .filter(Boolean)
             .map(escapeHtml)
             .join(" · ");
+        const zoneName = escapeHtml(marker.name || "Okänd zon");
+        const ownerName = category === "ut" ? escapeHtml(marker.ownerName || "Okänd turfare") : "";
         return `<div class="map-popup">
-            <h3>${escapeHtml(marker.name || "Okänd zon")}</h3>
+            <h3>${ownerName || zoneName}</h3>
+            ${ownerName ? `<p>Zon: ${zoneName}</p>` : ""}
             ${distance}
             ${geography ? `<p>${geography}</p>` : ""}
             <div class="map-popup-badges">${badges}</div>
@@ -672,7 +677,7 @@
             L.marker([marker.latitude, marker.longitude], {
                 icon: markerIcon(category),
                 title: marker.name,
-            }).bindPopup(popupContent(marker), {
+            }).bindPopup(popupContent(marker, category), {
                 closeButton: true,
                 maxWidth: 260,
             }).addTo(markerLayer);
@@ -1036,6 +1041,7 @@
             const marker = {
                 id: zone.zoneId,
                 name: zone.name,
+                ownerName: zone.currentOwnerName,
                 latitude: Number(zone.latitude),
                 longitude: Number(zone.longitude),
                 distanceM: zone.distanceM,
@@ -1048,7 +1054,7 @@
             L.marker([marker.latitude, marker.longitude], {
                 icon: markerIcon(category),
                 title: marker.name,
-            }).bindPopup(popupContent(marker), {
+            }).bindPopup(popupContent(marker, category), {
                 closeButton: true,
                 maxWidth: 260,
             }).addTo(exploreLayer);
@@ -1237,80 +1243,6 @@
         if (currentMode === "explore") requestExplore();
     }
 
-    function setMapSettingsVisible(visible) {
-        const panel = document.getElementById("map-settings-panel");
-        const toggle = document.getElementById("map-settings-toggle");
-        panel.hidden = !visible;
-        toggle.setAttribute("aria-expanded", String(visible));
-    }
-
-    function renderMapSettings(user) {
-        document.getElementById("map-settings-profile").textContent =
-            user.name || user.turfName || "TurfRadar";
-        document.getElementById("map-settings-meta").textContent =
-            `Position ${formatAge(user.positionAgeSeconds)} · ${user.radarMode === "auto" ? "Auto" : `radie ${formatDistance(user.radiusM)}`}`;
-        document.getElementById("map-radar-enabled").checked = Boolean(user.radarEnabled);
-        document.getElementById("map-radar-unique").checked = Boolean(user.radarUniquePlayers);
-        document.getElementById("map-radar-untaken").checked = Boolean(user.radarUntakenZones);
-        document.getElementById("map-radar-assists").checked = Boolean(user.radarAssists);
-        document.getElementById("map-push-enabled").checked = Boolean(user.pushEnabled);
-        document.getElementById("map-push-unique").checked = Boolean(user.pushUniquePlayers);
-        document.getElementById("map-push-ftt").checked = Boolean(user.pushFtt);
-        document.getElementById("map-push-untaken").checked = Boolean(user.pushUntakenZones);
-        document.getElementById("map-push-assists").checked = Boolean(user.pushAssists);
-
-        document.querySelectorAll("[data-map-radius]").forEach(button => {
-            const active = user.radarMode === "radius"
-                && Number(button.dataset.mapRadius) === Number(user.radiusM);
-            button.classList.toggle("active", active);
-            button.setAttribute("aria-pressed", String(active));
-        });
-        document.querySelectorAll('[data-map-mode="auto"]').forEach(button => {
-            const active = user.radarMode === "auto";
-            button.classList.toggle("active", active);
-            button.setAttribute("aria-pressed", String(active));
-        });
-    }
-
-    async function updateMapSettings(payload) {
-        if (mapSettingsRequestPending) return null;
-        mapSettingsRequestPending = true;
-        try {
-            const response = await fetch("/turfradar/api/settings", {
-                method: "PATCH",
-                credentials: "same-origin",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
-            });
-            let data = null;
-            try {
-                data = await response.json();
-            } catch {
-                data = null;
-            }
-            if (!response.ok) throw new Error(data?.detail || `HTTP ${response.status}`);
-            if (latestRadarData?.user) {
-                latestRadarData.user = { ...latestRadarData.user, ...{
-                    radiusM: data.radiusM,
-                    radarEnabled: data.radarEnabled,
-                    radarMode: data.radarMode,
-                    radarUniquePlayers: data.radarUniquePlayers,
-                    radarUntakenZones: data.radarUntakenZones,
-                    radarAssists: data.radarAssists,
-                    pushEnabled: data.pushEnabled,
-                    pushUniquePlayers: data.pushUniquePlayers,
-                    pushFtt: data.pushFtt,
-                    pushUntakenZones: data.pushUntakenZones,
-                    pushAssists: data.pushAssists,
-                }};
-                renderMapSettings(latestRadarData.user);
-            }
-            return data;
-        } finally {
-            mapSettingsRequestPending = false;
-        }
-    }
-
     async function loadRadar(triggerPulse) {
         mapElement.setAttribute("aria-busy", "true");
         let apiRequestPending = true;
@@ -1340,7 +1272,6 @@
             hideNotice();
 
             const user = data.user;
-            renderMapSettings(user);
             modeElement.textContent = currentMode === "explore"
                 ? "Utforska"
                 : user.radarMode === "auto"
@@ -1417,6 +1348,13 @@
         return;
     }
 
+    document.getElementById("map-settings-panel")?.remove();
+    window.addEventListener("pageshow", event => {
+        if (event.persisted) {
+            loadRadar(false);
+            if (currentMode === "explore") scheduleExploreSearch();
+        }
+    });
     ensureMap();
     mapElement.addEventListener("click", event => {
         if (!(event.target instanceof Element)) return;
@@ -1455,51 +1393,6 @@
     if (returnToRadarButton) {
         returnToRadarButton.addEventListener("click", returnToRadar);
     }
-    document.getElementById("map-settings-toggle").addEventListener("click", () => {
-        const panel = document.getElementById("map-settings-panel");
-        setMapSettingsVisible(panel.hidden);
-    });
-    document.querySelectorAll("[data-map-radius]").forEach(button => {
-        button.addEventListener("click", async () => {
-            try {
-                await updateMapSettings({
-                    radiusM: Number(button.dataset.mapRadius),
-                    radarMode: "radius",
-                });
-            } catch (error) {
-                showNotice(error instanceof Error ? error.message : "Inställningen kunde inte sparas.", "error");
-            }
-        });
-    });
-    document.querySelectorAll('[data-map-mode="auto"]').forEach(button => {
-        button.addEventListener("click", async () => {
-            try {
-                await updateMapSettings({ radarMode: "auto" });
-            } catch (error) {
-                showNotice(error instanceof Error ? error.message : "Inställningen kunde inte sparas.", "error");
-            }
-        });
-    });
-    [
-        ["map-radar-enabled", "radarEnabled"],
-        ["map-radar-unique", "radarUniquePlayers"],
-        ["map-radar-untaken", "radarUntakenZones"],
-        ["map-radar-assists", "radarAssists"],
-        ["map-push-enabled", "pushEnabled"],
-        ["map-push-unique", "pushUniquePlayers"],
-        ["map-push-ftt", "pushFtt"],
-        ["map-push-untaken", "pushUntakenZones"],
-        ["map-push-assists", "pushAssists"],
-    ].forEach(([id, payloadKey]) => {
-        document.getElementById(id).addEventListener("change", async event => {
-            try {
-                await updateMapSettings({ [payloadKey]: event.target.checked });
-            } catch (error) {
-                event.target.checked = !event.target.checked;
-                showNotice(error instanceof Error ? error.message : "Inställningen kunde inte sparas.", "error");
-            }
-        });
-    });
     ghostTrailCloseButton.addEventListener("click", clearGhostTrail);
     ghostTrailReturnButton.addEventListener("click", returnToRadar);
     setMapMode(currentMode, false);

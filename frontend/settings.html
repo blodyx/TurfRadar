@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="sv">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#07111f">
+    <title>Inställningar – TurfRadar</title>
+    <link rel="manifest" href="/turfradar/manifest.webmanifest">
+    <link rel="stylesheet" href="/turfradar/styles.css">
+    <link rel="apple-touch-icon" href="/turfradar/icons/apple-touch-icon.png">
+</head>
+<body>
+<main class="app-shell">
+    <header class="brand">
+        <div class="brand-copy"><h1>Inställningar</h1></div>
+        <nav class="top-nav" aria-label="Huvudmeny">
+            <a href="/turfradar/?view=list">Lista</a>
+            <a href="/turfradar/map.html?view=radar">Radar</a>
+            <a href="/turfradar/profile.html">Profil</a>
+        </nav>
+    </header>
+    <p>Gäller alla dina vyer. Vad som visas i en viss vy ändrar du med dess filter.</p>
+    <p id="settings-status" role="status">Hämtar inställningar…</p>
+    <button id="settings-retry" type="button" class="action-button" hidden>Försök igen</button>
+    <div id="shared-settings" hidden>
+        <section class="card controls" aria-labelledby="search-heading">
+            <h2 id="search-heading">Sökning</h2>
+            <div class="radius-buttons" role="group" aria-label="Sökområde">
+                <button type="button" data-radius="500">500 m</button>
+                <button type="button" data-radius="1000">1 km</button>
+                <button type="button" data-radius="2000">2 km</button>
+                <button type="button" data-radius="5000">5 km</button>
+                <button type="button" data-mode="auto">Auto</button>
+            </div>
+            <label class="toggle-row"><span><strong>Radarbevakning</strong><small>Aktiverar bakgrundsbevakning. Styr även tillgången till lokala assistträffar.</small></span><input type="checkbox" data-setting="radarEnabled"></label>
+            <label class="toggle-row"><strong>Sök efter UT</strong><input type="checkbox" data-setting="radarUniquePlayers"></label>
+            <label class="toggle-row"><strong>Sök efter otagna zoner och FTT</strong><input type="checkbox" data-setting="radarUntakenZones"></label>
+            <label class="toggle-row"><strong>Sök efter Assist</strong><input type="checkbox" data-setting="radarAssists"></label>
+        </section>
+        <section class="card controls" aria-labelledby="push-heading">
+            <h2 id="push-heading">Notiser</h2>
+            <label class="toggle-row"><strong>Ta emot pushnotiser</strong><input type="checkbox" data-setting="pushEnabled"></label>
+            <label class="toggle-row"><strong>Push för UT</strong><input type="checkbox" data-setting="pushUniquePlayers"></label>
+            <label class="toggle-row"><strong>Push för FTT</strong><input type="checkbox" data-setting="pushFtt"></label>
+            <label class="toggle-row"><strong>Push för otagna zoner</strong><input type="checkbox" data-setting="pushUntakenZones"></label>
+            <label class="toggle-row"><strong>Push för Assist</strong><input type="checkbox" data-setting="pushAssists"></label>
+            <p id="settings-device-push" role="status">Kontrollerar notiser på den här enheten…</p>
+            <button type="button" id="settings-enable-push" aria-describedby="settings-device-push" class="action-button">Aktivera notiser på den här enheten</button>
+        </section>
+        <section class="card controls" aria-labelledby="account-heading">
+            <h2 id="account-heading">Konto</h2>
+            <button type="button" id="settings-logout" class="action-button">Logga ut</button>
+        </section>
+    </div>
+</main>
+<script src="/turfradar/settings.js" defer></script>
+<script src="/turfradar/version-check.js" defer></script>
+</body>
+</html>

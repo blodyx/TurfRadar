@@ -51,12 +51,12 @@ test("explore result summary is below the map and compact", () => {
     assert.match(mapSource, /Fler träffar finns i området\. Zooma in för att se dem/);
 });
 
-test("return-to-radar uses the stable status row and settings open locally", () => {
+test("return-to-radar uses the stable status row and settings are shared", () => {
     assert.match(mapHtml, /<div class="map-status-right">[\s\S]*id="return-to-radar"/);
-    assert.match(mapHtml, /id="map-settings-toggle"/);
-    assert.match(mapHtml, /id="map-settings-panel"/);
-    assert.match(mapSource, /setMapSettingsVisible\(panel\.hidden\)/);
-    assert.match(mapSource, /\/turfradar\/api\/settings/);
+    const listHtml = fs.readFileSync(path.join(frontend, "index.html"), "utf8");
+    assert.match(mapHtml, /id="map-settings-toggle"[^>]+href="\/turfradar\/settings\.html"/);
+    assert.match(listHtml, /id="toggle-settings"[^>]+href="\/turfradar\/settings\.html"/);
+    assert.doesNotMatch(mapSource, /function updateMapSettings/);
 });
 
 test("list and map filters use the shared interest order and preserve separate keys", () => {
