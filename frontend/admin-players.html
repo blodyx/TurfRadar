@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="sv">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111827">
+    <title>Spelare – TurfRadar Admin</title>
+    <link rel="stylesheet" href="admin.css">
+    <link rel="stylesheet" href="admin-views.css">
+</head>
+<body data-admin-view="players">
+<header>
+    <div><div class="eyebrow">TURFRADAR</div><h1>Spelare</h1></div>
+    <div class="status" id="admin-status" role="status">Hämtar spelardata…</div>
+</header>
+<main>
+    <nav class="admin-nav" aria-label="Admin"><a href="admin.html">Översikt</a><a href="admin-players.html" aria-current="page">Spelare</a></nav>
+    <section class="panel" id="admin-content" hidden aria-label="Spelarkonton">
+        <div class="player-tools">
+            <label>Sök namn eller Turf-ID <input type="search" id="player-search"></label>
+            <label>Importerad historik
+                <select id="import-filter">
+                    <option value="">Alla</option>
+                    <option value="imported_ut">UT</option>
+                    <option value="imported_zones">Zoner</option>
+                    <option value="imported_assists">Assist</option>
+                    <option value="none">Ingen registrerad import</option>
+                </select>
+            </label>
+            <button type="button" id="refresh-players">Uppdatera</button>
+        </div>
+        <p class="admin-note" id="player-count" role="status"></p>
+        <div class="table-wrap">
+            <table class="users-table">
+                <thead><tr id="player-columns"></tr></thead>
+                <tbody id="player-rows"></tbody>
+            </table>
+        </div>
+    </section>
+</main>
+<script src="admin.js" defer></script>
+<script src="/turfradar/version-check.js" defer></script>
+</body>
+</html>

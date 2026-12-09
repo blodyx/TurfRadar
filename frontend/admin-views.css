@@ -1,0 +1,9 @@
+.admin-nav { display: flex; gap: .75rem; margin-bottom: 1rem; }
+.admin-nav a { color: inherit; padding: .5rem .75rem; border: 1px solid currentColor; border-radius: .4rem; }
+.admin-nav a[aria-current] { font-weight: 700; }
+.admin-note { margin: .75rem 1rem; }
+#admin-content > .cards { margin-bottom: 1rem; }
+#admin-content[hidden] { display: none; }
+.player-tools { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; padding: 1rem; }
+.player-tools label { display: grid; gap: .25rem; }
+.player-tools input, .player-tools select, .player-tools button { font: inherit; color-scheme: dark; min-height: 2rem; }

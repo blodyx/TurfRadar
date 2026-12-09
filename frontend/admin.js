@@ -1,370 +1,198 @@
+"use strict";
+
 const fmt = new Intl.NumberFormat("sv-SE");
-const nameCollator = new Intl.Collator("sv-SE", { sensitivity: "accent" });
-const tableNames = [
-    "zones", "users", "user_auth", "user_sessions", "auth_challenges",
-    "auth_tokens", "push_subscriptions", "system_state", "user_medals",
-    "user_taken_players", "user_taken_zones", "user_taken_regions",
-    "user_taken_countries", "turfa_taken_players", "user_assists",
-    "radar_player_state", "radar_ftt_state", "radar_untaken_zone_state",
-    "user_assisted_players", "radar_assist_state", "visible_players",
-    "error_logs",
+const collator = new Intl.Collator("sv-SE", { sensitivity: "accent" });
+const imports = [["imported_ut", "UT"], ["imported_zones", "Zoner"], ["imported_assists", "Assist"]];
+const columns = [
+    ["turf_name", "Turfare"], ["radar_enabled", "Radar"], ["position_age_seconds", "Position"],
+    ["taken_players", "Tagna UT"], ["taken_zones", "Zoner / kommuner / regioner / länder"],
+    ["assists", "Assist"], ["push_subscriptions", "Push"],
+    [null, "Importerad historik"], ["last_active_age_seconds", "Senast aktiv"],
 ];
-let users = [];
-let sortState = null;
+
+function filterPlayers(items, query, filter) {
+    const needle = query.trim().toLocaleLowerCase("sv-SE");
+    return items.filter(user => {
+        const matches = !needle || user.turf_name.toLocaleLowerCase("sv-SE").includes(needle)
+            || String(user.turf_user_id).includes(needle);
+        return matches && (filter === "none"
+            ? imports.every(([key]) => !user[key]) : !filter || Boolean(user[filter]));
+    });
+}
+
+function comparePlayers(a, b, key, direction) {
+    const left = a[key], right = b[key];
+    if ((left == null) !== (right == null)) return left == null ? 1 : -1;
+    const ordered = left == null ? 0 : typeof left === "number" || typeof left === "boolean"
+        ? Number(left) - Number(right) : collator.compare(String(left), String(right));
+    return direction * ordered || collator.compare(a.turf_name, b.turf_name);
+}
 
 function age(seconds) {
-    if (seconds === null || seconds === undefined) return "aldrig";
-    if (seconds < 60) return `${seconds} s`;
-    if (seconds < 3600) return `${Math.floor(seconds / 60)} m`;
-    if (seconds < 86400) return `${Math.floor(seconds / 3600)} h`;
-    return `${Math.floor(seconds / 86400)} d`;
+    if (seconds == null) return "–";
+    const value = Math.max(0, seconds);
+    if (value < 60) return `${value} s`;
+    if (value < 3600) return `${Math.floor(value / 60)} m`;
+    if (value < 86400) return `${Math.floor(value / 3600)} h`;
+    return `${Math.floor(value / 86400)} d`;
 }
 
-function setText(id, value) {
-    document.getElementById(id).textContent = value;
+function element(tag, value, css) {
+    const node = document.createElement(tag);
+    if (value != null) node.textContent = value;
+    if (css) node.className = css;
+    return node;
 }
 
-function updateStatus(className, message) {
-    const status = document.getElementById("systemStatus");
-    status.className = `status ${className}`;
-    status.querySelector("span:last-child").textContent = message;
+function row(cells) {
+    const tr = element("tr");
+    for (const value of cells) tr.append(element("td", value));
+    return tr;
 }
 
-function userSortValue(user, key) {
-    return user[key];
+function cards(container, entries, className) {
+    container.replaceChildren(...entries.map(([label, value]) => {
+        const item = element("div", null, className);
+        item.append(element("span", label, "label"), element("strong", value, className ? "value" : ""));
+        return item;
+    }));
 }
 
-function compareUsers(a, b) {
-    const aValue = userSortValue(a, sortState.key);
-    const bValue = userSortValue(b, sortState.key);
-    const aMissing = aValue === null || aValue === undefined;
-    const bMissing = bValue === null || bValue === undefined;
-
-    if (aMissing !== bMissing) return aMissing ? 1 : -1;
-    if (aMissing) return nameCollator.compare(a.turf_name, b.turf_name);
-
-    let comparison;
-    if (typeof aValue === "number" && typeof bValue === "number") {
-        comparison = aValue - bValue;
-    } else if (typeof aValue === "boolean" && typeof bValue === "boolean") {
-        comparison = Number(aValue) - Number(bValue);
-    } else {
-        comparison = nameCollator.compare(String(aValue), String(bValue));
-    }
-
-    if (comparison === 0) {
-        return nameCollator.compare(a.turf_name, b.turf_name);
-    }
-    return sortState.direction === "asc" ? comparison : -comparison;
-}
-
-function updateSortIndicators() {
-    for (const header of document.querySelectorAll("th[data-sort-key]")) {
-        const key = header.dataset.sortKey;
-        const indicator = header.querySelector(".sort-indicator");
-        const active = sortState?.key === key;
-        header.setAttribute(
-            "aria-sort",
-            active
-                ? (sortState.direction === "asc" ? "ascending" : "descending")
-                : "none",
-        );
-        indicator.textContent = active
-            ? (sortState.direction === "asc" ? " ▲" : " ▼")
-            : "";
-    }
-}
-
-function appendTextCell(row, value, className = "") {
-    const cell = document.createElement("td");
-    cell.textContent = value;
-    if (className) cell.className = className;
-    row.appendChild(cell);
-    return cell;
-}
-
-function appendBadge(container, label, style) {
-    const badge = document.createElement("span");
-    badge.className = `badge ${style}`;
-    badge.textContent = label;
-    container.appendChild(badge);
-    return badge;
-}
-
-function radarModeBadge(user) {
-    if (user.radar_mode === "auto") {
-        return { label: "A", description: "Auto" };
-    }
-
-    const radius = Number(user.radius_m);
-    if (
-        user.radius_m === null
-        || user.radius_m === undefined
-        || !Number.isFinite(radius)
-    ) {
-        return { label: "?", description: "Okänt radarläge" };
-    }
-
-    const labels = { 500: "K", 1000: "1", 2000: "2", 5000: "5" };
-    return {
-        label: labels[radius] || fmt.format(radius),
-        description: radius >= 1000
-            ? `${fmt.format(radius / 1000)} km`
-            : `${fmt.format(radius)} m`,
-    };
-}
-
-function renderUsers() {
-    const body = document.getElementById("usersTable");
-    const rows = sortState ? [...users].sort(compareUsers) : users;
-    const fragment = document.createDocumentFragment();
-
-    for (const user of rows) {
-        const row = document.createElement("tr");
-        const nameCell = document.createElement("td");
-        const name = document.createElement("strong");
-        name.textContent = user.turf_name;
-        const id = document.createElement("span");
-        id.className = "muted";
-        id.textContent = user.turf_user_id;
-        nameCell.append(name, document.createElement("br"), id);
-        row.appendChild(nameCell);
-
-        const statusCell = document.createElement("td");
-        statusCell.className = "user-status";
-        appendBadge(statusCell, user.radar_enabled ? "På" : "Av", user.radar_enabled ? "on" : "off");
-        const mode = radarModeBadge(user);
-        const modeBadge = appendBadge(statusCell, mode.label, "mode");
-        modeBadge.title = mode.description;
-        modeBadge.setAttribute("aria-label", `Radarläge: ${mode.description}`);
-        if (user.radar_unique_players) appendBadge(statusCell, "UT", "on");
-        if (user.radar_untaken_zones) appendBadge(statusCell, "Zoner", "on");
-        if (user.radar_assists) appendBadge(statusCell, "Assist", "on");
-        row.appendChild(statusCell);
-
-        appendTextCell(
-            row,
-            age(user.position_age_seconds),
-            user.position_age_seconds === null ? "muted" : "",
-        );
-        appendTextCell(row, fmt.format(user.taken_players));
-        const geography = appendTextCell(
-            row,
-            [
-                user.taken_zones,
-                user.taken_areas,
-                user.taken_regions,
-                user.taken_countries,
-            ].map(value => fmt.format(value)).join("/"),
-            "geography-counts",
-        );
-        geography.title = "Zoner / kommuner / regioner / länder";
-        appendTextCell(
-            row,
-            fmt.format(user.assists),
-            user.assists > 0 ? "" : "muted",
-        );
-        appendTextCell(
-            row,
-            fmt.format(user.push_subscriptions),
-            user.push_subscriptions > 0 ? "" : "muted",
-        );
-        const activity = appendTextCell(
-            row,
-            age(user.last_active_age_seconds),
-            user.last_active_age_seconds === null ? "muted" : "",
-        );
-        if (user.last_active_at) {
-            activity.title = new Date(user.last_active_at).toLocaleString("sv-SE");
-        }
-
-        fragment.appendChild(row);
-    }
-
-    body.replaceChildren(fragment);
-    updateSortIndicators();
-}
-
-function renderWorkers(items) {
-    const container = document.getElementById("workerState");
-    container.replaceChildren();
-
-    const heading = document.createElement("div");
-    heading.className = "worker worker-heading";
-    for (const value of ["Worker / nyckel", "Värde / status", "Ålder"]) {
-        const cell = document.createElement("span");
-        cell.textContent = value;
-        heading.appendChild(cell);
-    }
-    container.appendChild(heading);
-
-    for (const item of items) {
-        const row = document.createElement("div");
-        row.className = "worker";
-        const key = document.createElement("span");
-        key.className = "worker-key";
-        key.textContent = item.key;
-        const value = document.createElement("span");
-        value.className = "worker-value";
-        value.textContent = item.value;
-        const itemAge = document.createElement("span");
-        itemAge.className = "worker-age";
-        itemAge.textContent = age(item.age_seconds);
-        row.append(key, value, itemAge);
-        container.appendChild(row);
-    }
-}
-
-function renderErrors(items) {
-    const container = document.getElementById("errorLogs");
-    container.replaceChildren();
-
-    if (!items.length) {
-        const empty = document.createElement("p");
-        empty.className = "muted";
-        empty.textContent = "Inga fel har registrerats.";
-        container.appendChild(empty);
+function showErrors(container, errors) {
+    if (!errors.length) {
+        container.replaceChildren(element("p", "Inga registrerade fel.", "admin-note"));
         return;
     }
-
-    for (const item of items) {
-        const row = document.createElement("details");
-        row.className = "error-log";
-
-        const meta = document.createElement("span");
-        meta.className = "error-log-meta";
-        const timestamp = new Date(item.created_at).toLocaleString("sv-SE");
-        const request = item.http_method && item.http_path
-            ? `${item.http_method} ${item.http_path}`
-            : null;
-        const status = item.status_code ? `HTTP ${item.status_code}` : null;
-        meta.textContent = [timestamp, item.source, request, status]
-            .filter(Boolean)
-            .join(" · ");
-
-        const summary = document.createElement("summary");
-        summary.className = "error-log-summary";
-        const title = document.createElement("strong");
-        title.className = "error-log-title";
-        title.textContent = item.error_type;
-
-        const message = document.createElement("p");
-        message.className = "error-log-message";
-        message.textContent = item.message;
-
-        summary.append(title, meta);
-        row.append(summary, message);
-        container.appendChild(row);
-    }
+    const open = new Set([...container.querySelectorAll("details[open]")].map(node => node.dataset.errorId));
+    container.replaceChildren(...errors.map(error => {
+        const details = element("details", null, "error-log");
+        details.dataset.errorId = String(error.id);
+        details.open = open.has(details.dataset.errorId);
+        const summary = element("summary", null, "error-log-summary");
+        const request = error.http_method && error.http_path ? `${error.http_method} ${error.http_path}` : "";
+        const meta = [new Date(error.created_at).toLocaleString("sv-SE"), error.source, request,
+            error.status_code ? `HTTP ${error.status_code}` : ""].filter(Boolean).join(" · ");
+        summary.append(element("strong", error.error_type, "error-log-title"), element("span", meta, "error-log-meta"));
+        details.append(summary, element("p", error.message, "error-log-message"));
+        return details;
+    }));
 }
 
-function renderAuthFunnel(funnel) {
-    const values = {
-        funnelAttempts: funnel.registration_attempt,
-        funnelFound: funnel.turf_account_found,
-        funnelNotFound: funnel.turf_account_not_found,
-        funnelLookupFailed: funnel.turf_lookup_failed,
-        funnelSent: funnel.magic_link_sent,
-        funnelVerified: funnel.magic_link_verified,
-    };
-    for (const [id, value] of Object.entries(values)) {
-        setText(id, fmt.format(value || 0));
-    }
+function renderOverview(data, get) {
+    const ratio = value => `${fmt.format(value)} / ${fmt.format(data.activity.users)}`;
+    cards(get("metrics"), [
+        ["Senaste takeover", age(data.zones.latest_takeover_age_seconds)],
+        ["Aktiva konton senaste 7 dagarna", ratio(data.activity.active_7d)],
+        ["Registrerade konton", fmt.format(data.system.users)],
+        ["Aktiva UT-träffar", fmt.format(data.radar.visibleUniquePlayers)],
+        ["FTT-kandidater", fmt.format(data.zones.ftt_candidates)],
+        ["Ägda zoner", `${fmt.format(data.zones.owned_zones)} / ${fmt.format(data.zones.zones)}`],
+    ], "card");
+    cards(get("imports"), imports.map(([key, label]) => [label, ratio(data.activity[key])]));
+    get("system-values").replaceChildren(...data.systemState.map(item => row([item.key, item.value, age(item.age_seconds)])));
+    showErrors(get("errors"), data.errors);
+    cards(get("auth-funnel"), [
+        ["registration_attempt", "Försök"], ["turf_account_found", "Turf-konto hittat"],
+        ["turf_account_not_found", "Inget konto hittat"], ["turf_lookup_failed", "Turf lookup-fel"],
+        ["magic_link_sent", "Magic link skickad"], ["magic_link_verified", "Magic link verifierad"],
+    ].map(([key, label]) => [label, fmt.format(data.authFunnel[key] ?? 0)]));
+    get("db-size").textContent = data.database.database_size;
+    get("db-tables").replaceChildren(...data.tables.map(item => row([
+        item.table_name, fmt.format(item.estimated_rows), item.total_size,
+    ])));
 }
 
-function renderTables(tables) {
-    const body = document.getElementById("tablesTable");
-    const fragment = document.createDocumentFragment();
+function setupAdmin() {
+    const get = id => document.getElementById(id);
+    const players = document.body.dataset.adminView === "players";
+    const content = get("admin-content");
+    const status = get("admin-status");
+    let users = [], busy = false;
+    let sort = "last_active_age_seconds", direction = 1;
+    const headers = new Map();
 
-    for (const table of tables.filter(item => tableNames.includes(item.table_name))) {
-        const row = document.createElement("tr");
-        appendTextCell(row, table.table_name);
-        appendTextCell(row, fmt.format(table.estimated_rows));
-        appendTextCell(row, table.total_size);
-        fragment.appendChild(row);
+    function renderPlayers() {
+        const matched = filterPlayers(users, get("player-search").value, get("import-filter").value);
+        matched.sort((a, b) => comparePlayers(a, b, sort, direction));
+        get("player-count").textContent = matched.length
+            ? `Visar ${fmt.format(matched.length)} av ${fmt.format(users.length)} spelare.`
+            : "Inga spelare matchar.";
+        for (const [key, th] of headers) th.setAttribute("aria-sort", key !== sort
+            ? "none" : direction === 1 ? "ascending" : "descending");
+        get("player-rows").replaceChildren(...matched.map(user => {
+            const mode = user.radar_mode === "auto" ? "Auto" : `${fmt.format(user.radius_m)} m`;
+            const enabled = [user.radar_unique_players && "UT", user.radar_untaken_zones && "Zoner",
+                user.radar_assists && "Assist"].filter(Boolean);
+            const radar = [user.radar_enabled ? "På" : "Av", mode, ...enabled].join(" · ");
+            const geography = [user.taken_zones, user.taken_areas, user.taken_regions, user.taken_countries]
+                .map(value => fmt.format(value)).join(" / ");
+            const imported = imports.filter(([key]) => user[key]).map(([, label]) => label).join(" · ");
+            const tr = row([null, radar, age(user.position_age_seconds), fmt.format(user.taken_players),
+                geography, fmt.format(user.assists), fmt.format(user.push_subscriptions), imported || "–",
+                age(user.last_active_age_seconds)]);
+            tr.firstElementChild.append(element("strong", user.turf_name), element("br"),
+                element("span", user.turf_user_id, "muted"));
+            return tr;
+        }));
     }
 
-    body.replaceChildren(fragment);
-}
-
-function renderStatus(data) {
-    setText("dbSize", data.database.database_size);
-    setText("zoneCount", fmt.format(data.zones.zones));
-    setText("ownedZones", fmt.format(data.zones.owned_zones));
-    setText("userCount", fmt.format(data.system.users));
-    setText("visiblePlayers", fmt.format(data.radar.visibleUniquePlayers));
-    setText("fttCandidates", fmt.format(data.zones.ftt_candidates));
-
-    const latestTakeover = document.getElementById("latestTakeover");
-    latestTakeover.textContent = age(data.zones.latest_takeover_age_seconds);
-    latestTakeover.title = data.zones.latest_takeover_at
-        ? new Date(data.zones.latest_takeover_at).toLocaleString("sv-SE")
-        : "";
-
-    if (
-        sortState === null
-        && data.users.some(user =>
-            user.last_active_age_seconds !== null
-            && user.last_active_age_seconds !== undefined
-        )
-    ) {
-        sortState = { key: "last_active_age_seconds", direction: "asc" };
-    }
-
-    users = data.users;
-    renderUsers();
-    renderWorkers(data.systemState);
-    renderErrors(data.errors);
-    renderAuthFunnel(data.authFunnel);
-    renderTables(data.tables);
-    updateStatus("ok", "Admin-API svarar");
-    setText("lastRefresh", `Uppdaterad ${new Date().toLocaleTimeString("sv-SE")}`);
-}
-
-function setupSorting() {
-    for (const header of document.querySelectorAll("th[data-sort-key]")) {
-        header.querySelector("button").addEventListener("click", () => {
-            const key = header.dataset.sortKey;
-            if (sortState?.key === key) {
-                sortState.direction = sortState.direction === "asc" ? "desc" : "asc";
-            } else {
-                sortState = {
-                    key,
-                    direction: [
-                        "turf_name",
-                        "position_age_seconds",
-                        "last_active_age_seconds",
-                    ].includes(key) ? "asc" : "desc",
-                };
+    async function load() {
+        if (busy) return;
+        busy = true;
+        if (players) get("refresh-players").disabled = true;
+        try {
+            const mode = players ? "players" : "overview";
+            const response = await fetch(`./api/admin/status?view=${mode}`, { credentials: "same-origin", cache: "no-store" });
+            if (response.status === 401 || response.status === 403) {
+                content.hidden = true;
+                if (players) { users = []; renderPlayers(); }
+                if (response.status === 401) window.location.replace("./?view=list");
+                status.textContent = "Ingen adminbehörighet";
+                return;
             }
-            renderUsers();
-        });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            if (players) { users = data.users; renderPlayers(); }
+            else renderOverview(data, get);
+            content.hidden = false;
+            status.textContent = `Uppdaterad ${new Date().toLocaleTimeString("sv-SE")}`;
+        } catch (error) {
+            console.error(error);
+            status.textContent = "Kunde inte uppdatera admindata.";
+        } finally {
+            busy = false;
+            if (players) get("refresh-players").disabled = false;
+        }
     }
+
+    if (players) {
+        get("player-columns").replaceChildren(...columns.map(([key, label]) => {
+            const th = element("th", key ? null : label);
+            th.scope = "col";
+            if (key) {
+                headers.set(key, th);
+                const button = element("button", label, "sort-button");
+                button.type = "button";
+                button.addEventListener("click", () => {
+                    direction = sort === key ? -direction : 1;
+                    sort = key;
+                    renderPlayers();
+                });
+                th.append(button);
+            }
+            return th;
+        }));
+        get("player-search").addEventListener("input", renderPlayers);
+        get("import-filter").addEventListener("change", renderPlayers);
+        get("refresh-players").addEventListener("click", load);
+    } else {
+        setInterval(() => { if (!document.hidden) load(); }, 30000);
+    }
+    window.addEventListener("pageshow", event => {
+        if (event.persisted) { content.hidden = true; load(); }
+    });
+    load();
 }
 
-async function loadStatus() {
-    try {
-        const response = await fetch("./api/admin/status", {
-            credentials: "include",
-            cache: "no-store",
-        });
-        if (response.status === 401) {
-            window.location.href = "./";
-            return;
-        }
-        if (response.status === 403) {
-            updateStatus("warn", "Ingen adminbehörighet");
-            return;
-        }
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-        renderStatus(await response.json());
-    } catch (error) {
-        console.error(error);
-        updateStatus("error", "Adminstatus kunde inte hämtas");
-    }
-}
-
-setupSorting();
-loadStatus();
-setInterval(loadStatus, 30000);
+if (typeof document !== "undefined") setupAdmin();
+if (typeof module !== "undefined") module.exports = { age, filterPlayers, comparePlayers };

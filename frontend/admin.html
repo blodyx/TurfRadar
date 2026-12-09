@@ -1,72 +1,49 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="sv">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="#111827"><title>TurfRadar Admin</title><link rel="stylesheet" href="admin.css"></head>
-<body>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111827">
+    <title>Översikt – TurfRadar Admin</title>
+    <link rel="stylesheet" href="admin.css">
+    <link rel="stylesheet" href="admin-views.css">
+</head>
+<body data-admin-view="overview">
 <header>
-    <div><div class="eyebrow">TURFRADAR</div><h1>Systemstatus</h1></div>
-    <div class="status" id="systemStatus" aria-live="polite">
-        <span class="status-dot"></span><span>Kontrollerar admin-API...</span>
-    </div>
+    <div><div class="eyebrow">TURFRADAR</div><h1>Adminöversikt</h1></div>
+    <div class="status" id="admin-status" role="status">Hämtar översikt…</div>
 </header>
 <main>
-    <section class="cards" aria-label="Systemöversikt">
-        <div class="card"><div class="label">Databas</div><div class="value" id="dbSize">–</div></div>
-        <div class="card"><div class="label">Zoner</div><div class="value" id="zoneCount">–</div></div>
-        <div class="card"><div class="label">Ägda zoner</div><div class="value" id="ownedZones">–</div></div>
-        <div class="card"><div class="label">Användare</div><div class="value" id="userCount">–</div></div>
-        <div class="card"><div class="label">Synliga unika turfare</div><div class="value" id="visiblePlayers">–</div></div>
-        <div class="card"><div class="label">FTT-kandidater</div><div class="value" id="fttCandidates">–</div></div>
-        <div class="card"><div class="label">Senaste takeover</div><div class="value" id="latestTakeover">–</div></div>
-    </section>
-    <section class="panel">
-        <div class="panel-header"><h2>Workers</h2><div id="lastRefresh"></div></div>
-        <div id="workerState"></div>
-    </section>
-    <details class="panel error-panel" aria-labelledby="errorsHeading" open>
-        <summary class="panel-header"><h2 id="errorsHeading">Senaste fel</h2><span class="muted">Visar upp till 20 · öppna ett fel för meddelandet · sparas i 30 dagar</span></summary>
-        <div id="errorLogs"></div>
-    </details>
-    <section class="panel" aria-labelledby="authFunnelHeading">
-        <div class="panel-header">
-            <h2 id="authFunnelHeading">Registreringsflöde</h2>
-            <span class="muted">Händelser, inte unika besökare · senaste 30 dagarna · inga e-postadresser sparas</span>
-        </div>
-        <div class="funnel-grid">
-            <div><span class="label">Försök</span><strong id="funnelAttempts">–</strong></div>
-            <div><span class="label">Turf-konto hittat</span><strong id="funnelFound">–</strong></div>
-            <div><span class="label">Inget konto hittat</span><strong id="funnelNotFound">–</strong></div>
-            <div><span class="label">Turf lookup-fel</span><strong id="funnelLookupFailed">–</strong></div>
-            <div><span class="label">Magic link skickad</span><strong id="funnelSent">–</strong></div>
-            <div><span class="label">Magic link verifierad</span><strong id="funnelVerified">–</strong></div>
-        </div>
-    </section>
-    <section class="panel">
-        <div class="panel-header"><h2>Användare</h2></div>
-        <div class="table-wrap">
-            <table class="users-table">
-                <thead>
-                    <tr>
-                        <th scope="col" data-sort-key="turf_name"><button class="sort-button" type="button">Turfare<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="radar_enabled"><button class="sort-button" type="button">Status<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="position_age_seconds"><button class="sort-button" type="button">Position<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="taken_players"><button class="sort-button" type="button">Tagna UT<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="taken_zones" title="Zoner / kommuner / regioner / länder"><button class="sort-button" type="button" aria-label="Zoner, kommuner, regioner och länder">Z/K/R/L<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="assists"><button class="sort-button" type="button">Assist<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="push_subscriptions"><button class="sort-button" type="button">Push<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                        <th scope="col" data-sort-key="last_active_age_seconds"><button class="sort-button" type="button">Senast aktiv<span class="sort-indicator" aria-hidden="true"></span></button></th>
-                    </tr>
-                </thead>
-                <tbody id="usersTable"></tbody>
-            </table>
-        </div>
-    </section>
-    <section class="panel">
-        <div class="panel-header"><h2>Databastabeller</h2></div>
-        <div class="table-wrap">
-            <table>
-                <thead><tr><th scope="col">Tabell</th><th scope="col">Rader</th><th scope="col">Storlek</th></tr></thead>
-                <tbody id="tablesTable"></tbody>
-            </table>
-        </div>
-    </section>
-</main><script src="admin.js"></script><script src="/turfradar/version-check.js" defer></script></body></html>
+    <nav class="admin-nav" aria-label="Admin"><a href="admin.html" aria-current="page">Översikt</a><a href="admin-players.html">Spelare</a></nav>
+    <div id="admin-content" hidden>
+        <section class="cards" aria-label="Nyckeltal" id="metrics"></section>
+        <section class="panel" aria-labelledby="imports-heading">
+            <div class="panel-header"><h2 id="imports-heading">Konton med importerad historik</h2></div>
+            <p class="admin-note">Konton med sparade importposter / alla konton. Samma konto kan ingå i flera kategorier. Observerad historik räknas inte.</p>
+            <div class="funnel-grid" id="imports"></div>
+        </section>
+        <section class="panel" aria-labelledby="state-heading">
+            <div class="panel-header"><h2 id="state-heading">Senast sparade systemvärden</h2></div>
+            <div class="table-wrap"><table><thead><tr><th>Nyckel</th><th>Värde</th><th>Ålder sedan ändring</th></tr></thead><tbody id="system-values"></tbody></table></div>
+        </section>
+        <details class="panel" open>
+            <summary class="panel-header"><h2>Senaste fel</h2></summary>
+            <p class="admin-note">Upp till 20 registrerade fel från de senaste 30 dagarna. Öppna en rad för meddelandet.</p>
+            <div id="errors"></div>
+        </details>
+        <details class="panel">
+            <summary class="panel-header"><h2>Registreringsflöde</h2></summary>
+            <p class="admin-note">Händelser, inte unika besökare · senaste 30 kalenderdagarna.</p>
+            <div class="funnel-grid" id="auth-funnel"></div>
+        </details>
+        <details class="panel">
+            <summary class="panel-header"><h2>Databasdiagnostik</h2></summary>
+            <p class="admin-note">Totalt: <strong id="db-size">–</strong>. Tabellernas radantal är uppskattade.</p>
+            <div class="table-wrap"><table><thead><tr><th>Tabell</th><th>Rader</th><th>Storlek</th></tr></thead><tbody id="db-tables"></tbody></table></div>
+        </details>
+    </div>
+</main>
+<script src="admin.js" defer></script>
+<script src="/turfradar/version-check.js" defer></script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 name: Tests (no deployment)
 on:
   push:
-    branches: [perf/app-performance]
+    branches: [perf/app-performance, ux/admin-overview]
   pull_request:
   workflow_dispatch:
 permissions:
