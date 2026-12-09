@@ -1118,6 +1118,28 @@ def _radar_response(request: Request, *, include_nearest=False):
             if not include_nearest and user["radar_untaken_zones"]:
                 cur.execute(
                     f"""
+                    WITH nearest_untaken AS MATERIALIZED (
+                        SELECT z.id, u.id AS user_id,
+                               ROUND(ST_Distance(z.location, u.location))::INTEGER AS distance_m
+                        FROM zones z
+                        JOIN users u ON u.id = %s
+                        WHERE u.location IS NOT NULL
+                          AND ST_DWithin(z.location, u.location, u.radius_m)
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM user_taken_zones utz
+                              WHERE utz.user_id = u.id AND utz.zone_id = z.id
+                          )
+                        ORDER BY distance_m, z.id
+                        LIMIT 50
+                    ),
+                    taken_areas AS MATERIALIZED (
+                        SELECT DISTINCT taken_zone.area_id
+                        FROM user_taken_zones utz
+                        JOIN zones taken_zone ON taken_zone.id = utz.zone_id
+                        WHERE utz.user_id = (SELECT user_id FROM nearest_untaken LIMIT 1)
+                          AND taken_zone.area_id IS NOT NULL
+                    )
                     SELECT
                         z.id,
                         z.name,
@@ -1129,50 +1151,27 @@ def _radar_response(request: Request, *, include_nearest=False):
                         {EFFECTIVE_COUNTRY_SQL} AS effective_country,
                         EXISTS (
                             SELECT 1
-                            FROM user_taken_zones utz
-                            JOIN zones taken_zone
-                                ON taken_zone.id = utz.zone_id
-                            WHERE utz.user_id = u.id
-                              AND taken_zone.area_id = z.area_id
+                            FROM taken_areas ta
+                            WHERE ta.area_id = z.area_id
                         ) AS area_taken,
                         EXISTS (
                             SELECT 1
                             FROM user_taken_regions utr
-                            WHERE utr.user_id = u.id
+                            WHERE utr.user_id = n.user_id
                               AND utr.region_id = z.region_id
                         ) AS region_taken,
                         EXISTS (
                             SELECT 1
                             FROM user_taken_countries utc
-                            WHERE utc.user_id = u.id
+                            WHERE utc.user_id = n.user_id
                               AND utc.country = {EFFECTIVE_COUNTRY_SQL}
                         ) AS country_taken,
                         z.current_owner_id,
                         z.current_owner_name,
-                        ROUND(
-                            ST_Distance(
-                                z.location,
-                                u.location
-                            )
-                        )::INTEGER AS distance_m
-                    FROM zones z
-                    JOIN users u
-                        ON u.id = %s
-                    WHERE
-                        u.location IS NOT NULL
-                        AND ST_DWithin(
-                            z.location,
-                            u.location,
-                            u.radius_m
-                        )
-                        AND NOT EXISTS (
-                            SELECT 1
-                            FROM user_taken_zones utz
-                            WHERE utz.user_id = u.id
-                              AND utz.zone_id = z.id
-                        )
-                    ORDER BY distance_m
-                    LIMIT 50
+                        n.distance_m
+                    FROM nearest_untaken n
+                    JOIN zones z ON z.id = n.id
+                    ORDER BY n.distance_m, n.id
                     """,
                     (user["id"],),
                 )
