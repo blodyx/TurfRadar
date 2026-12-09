@@ -1,0 +1,15 @@
+.profile-history { display: grid; gap: 12px; }
+.profile-history summary { cursor: pointer; font-weight: 700; padding: 8px 0; }
+.profile-history ul { list-style: none; padding: 0; margin: 8px 0; }
+.profile-history li { padding: 9px 0; border-top: 1px solid #284039; overflow-wrap: anywhere; }
+.profile-history small { display: block; color: #b6ccbf; }
+.profile-nearest { margin-top: 28px; }
+.profile-nearest .nearest-list { display: grid; gap: 10px; }
+.profile-nearest .card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.profile-nearest .nearest-details { flex: 1; min-width: 150px; }
+.profile-nearest h3 { margin: 4px 0; }
+.profile-history .action-button, .profile-nearest .action-button { min-height: 44px; }
+.app-shell > p { line-height: 1.5; }
+@media (max-width: 480px) {
+    .view-toolbar { flex-wrap: wrap; gap: 8px; }
+}

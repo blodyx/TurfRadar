@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="sv">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#07111f">
+    <title>Min profil - TurfRadar</title>
+    <link rel="manifest" href="/turfradar/manifest.webmanifest">
+    <link rel="stylesheet" href="/turfradar/styles.css">
+    <link rel="stylesheet" href="/turfradar/profile.css">
+    <link rel="apple-touch-icon" href="/turfradar/icons/apple-touch-icon.png">
+</head>
+<body>
+<main class="app-shell">
+    <header class="brand">
+        <img src="/turfradar/icons/icon-192.png" alt="" class="brand-logo" width="48" height="48">
+        <div class="brand-copy"><h1>TurfRadar</h1></div>
+        <nav class="top-nav" aria-label="Huvudmeny">
+            <a href="/turfradar/?view=list">Lista</a>
+            <a href="/turfradar/map.html?view=radar">Radar</a>
+            <a href="/turfradar/profile.html" aria-current="page">Profil</a>
+        </nav>
+    </header>
+    <h2>Min profil</h2>
+    <p id="profile-identity" class="status-text">Laddar profil...</p>
+    <p>Registrerat i TurfRadar, inte nödvändigtvis komplett livstidshistorik.
+        Importerad och observerad historik kan överlappa. UT visar unika motspelare
+        och Assist visar unika assistrelationer, inte antal händelser.</p>
+    <p class="status-text">Kommuner härleds från dina registrerade zoner och zonernas nuvarande kommuntillhörighet.</p>
+    <p><a href="/turfradar/import.html">Importera historik</a> · <a href="/turfradar/help.html">Hjälp</a></p>
+    <section aria-labelledby="history-heading">
+        <div class="view-toolbar">
+            <h2 id="history-heading">Sparad historik</h2>
+            <button type="button" class="action-button" id="refresh-profile">Uppdatera historik</button>
+        </div>
+        <p id="profile-status" role="status" aria-live="polite">Hämtar historik...</p>
+        <div id="profile-history" class="profile-history" aria-busy="true"></div>
+    </section>
+    <section class="profile-nearest" aria-labelledby="profile-nearest-heading">
+        <div class="view-toolbar">
+            <h2 id="profile-nearest-heading">Närmast (Nearest)</h2>
+            <button type="button" class="action-button" id="refresh-nearest">Uppdatera Nearest</button>
+        </div>
+        <p>Söker även utanför radarradien från din senaste kända Turf-position.
+            Sökningen kan ta några sekunder och uppdateras inte automatiskt.</p>
+        <p id="nearest-status" role="status" aria-live="polite">Hämtar närmaste möjligheter...</p>
+        <div id="profile-nearest" class="nearest-list" aria-busy="true"></div>
+    </section>
+    <noscript>Aktivera JavaScript för att visa din profil.</noscript>
+</main>
+<script src="/turfradar/profile.js" defer></script>
+<script src="/turfradar/version-check.js" defer></script>
+</body>
+</html>
