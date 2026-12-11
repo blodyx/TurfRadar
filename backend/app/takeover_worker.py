@@ -1,4 +1,6 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+import json
 import os
 import time
 
@@ -9,8 +11,18 @@ from app.error_logging import record_error
 
 
 FEED_URL = "https://api.turfgame.com/v6/feeds/takeover+zone"
-POLL_INTERVAL_SECONDS = 60
-OVERLAP_MINUTES = 2
+BACKOFF_MAX_SECONDS = 300
+
+
+def positive_seconds(name, default):
+    seconds = int(os.getenv(name) or default)
+    if seconds < 1:
+        raise ValueError(f"{name} must be a positive number of seconds")
+    return seconds
+
+
+POLL_INTERVAL_SECONDS = positive_seconds("TAKEOVER_POLL_INTERVAL_SECONDS", 5)
+CURSOR_OVERLAP_SECONDS = positive_seconds("TAKEOVER_CURSOR_OVERLAP_SECONDS", 1)
 
 
 def get_connection():
@@ -111,6 +123,9 @@ def upsert_zone(cur, event):
             date_last_taken = EXCLUDED.date_last_taken,
             is_ftt_candidate = EXCLUDED.is_ftt_candidate,
             updated_at = NOW()
+        WHERE NOT %(zone_created_event)s
+           OR zones.date_last_taken IS NULL
+           OR zones.date_last_taken < %(event_time)s
         """,
         {
             "id": zone["id"],
@@ -130,8 +145,13 @@ def upsert_zone(cur, event):
             "takeover_points": zone.get("takeoverPoints"),
             "total_takeovers": total_takeovers,
             "date_created": zone.get("dateCreated"),
-            "date_last_taken": zone.get("dateLastTaken"),
+            "date_last_taken": (
+                parse_event_time(event) if event_type == "takeover"
+                else zone.get("dateLastTaken")
+            ),
             "is_ftt_candidate": is_ftt_candidate,
+            "zone_created_event": event_type == "zone",
+            "event_time": parse_event_time(event),
         },
     )
 
@@ -310,7 +330,7 @@ def record_taken_geography(cur, event):
 
     user_id = user[0]
     zone_id = zone["id"]
-    event_time = event["time"]
+    event_time = parse_event_time(event)
     region = zone.get("region") or {}
     region_id = region.get("id")
     region_name = region.get("name")
@@ -340,6 +360,8 @@ def record_taken_geography(cur, event):
                 WHEN user_taken_zones.source = 'imported' THEN 'imported'
                 ELSE 'observed'
             END
+        WHERE user_taken_zones.last_taken_at IS NULL
+           OR user_taken_zones.last_taken_at < EXCLUDED.last_taken_at
         """,
         (user_id, zone_id, event_time, event_time),
     )
@@ -539,58 +561,92 @@ def record_assists(cur, event):
         )
 
 
-def get_last_feed_time(cur):
+def get_state(cur, key, *, lock=False):
     cur.execute(
-        """
-        SELECT value
-        FROM system_state
-        WHERE key = 'last_takeover_time'
-        """
+        "SELECT value FROM system_state WHERE key = %s"
+        + (" FOR UPDATE" if lock else ""),
+        (key,),
     )
     row = cur.fetchone()
-
-    if not row:
-        return None
-
-    return datetime.fromisoformat(row[0])
+    return row[0] if row else None
 
 
-def save_last_feed_time(cur, event_time):
+def save_state(cur, key, value, *, insert_only=False):
     cur.execute(
         """
-        INSERT INTO system_state (
-            key,
-            value,
-            updated_at
-        )
-        VALUES (
-            'last_takeover_time',
-            %s,
-            NOW()
-        )
-        ON CONFLICT (key)
-        DO UPDATE SET
-            value = EXCLUDED.value,
-            updated_at = NOW()
-        """,
-        (event_time,),
+        INSERT INTO system_state (key, value, updated_at)
+        VALUES (%s, %s, NOW())
+        ON CONFLICT (key) DO
+        """
+        + (" NOTHING" if insert_only else
+           " UPDATE SET value = EXCLUDED.value, updated_at = NOW()"),
+        (key, value),
     )
+    if insert_only and cur.rowcount != 1:
+        raise RuntimeError("Takeover cursor was initialized by another worker")
+
+
+CURSOR_KEY = "last_takeover_time"
+# Only the identities at the current cursor, never a history of events.
+BOUNDARY_KEY = "last_takeover_time_events"
+
+
+def parse_timestamp(value):
+    timestamp = datetime.fromisoformat(value)
+    if timestamp.tzinfo is None:
+        raise ValueError("Turf feed timestamp must include a timezone")
+    return timestamp.astimezone(timezone.utc)
 
 
 def parse_event_time(event):
-    return datetime.fromisoformat(event["time"])
+    return parse_timestamp(event["time"])
+
+
+def boundary_event_key(event):
+    zone = event["zone"]
+    owner = zone.get("currentOwner") or event.get("currentOwner") or {}
+    # A zone cannot have another takeover by the same owner without a
+    # takeover by another player in between. Later times are new keys.
+    return (event["type"], int(zone["id"]),
+            int(owner.get("id") or 0) if event["type"] == "takeover" else 0)
+
+
+def already_applied_at_legacy_cursor(cur, key, event_time):
+    event_type, zone_id, owner_id = key
+    if event_type == "zone":
+        cur.execute(
+            "SELECT 1 FROM zones WHERE id = %s AND date_created = %s",
+            (zone_id, event_time),
+        )
+    else:
+        cur.execute(
+            """
+            SELECT 1 FROM zones
+            WHERE id = %s AND current_owner_id = %s AND date_last_taken = %s
+            UNION ALL
+            SELECT 1 FROM user_taken_zones AS take
+            JOIN users ON users.id = take.user_id
+            WHERE take.zone_id = %s AND users.turf_user_id = %s
+              AND take.last_taken_at = %s
+            LIMIT 1
+            """,
+            (zone_id, owner_id, event_time, zone_id, owner_id, event_time),
+        )
+    return cur.fetchone() is not None
 
 
 def main():
     with get_connection() as conn:
         with conn.cursor() as cur:
-            last_time = get_last_feed_time(cur)
+            cursor_value = get_state(cur, CURSOR_KEY)
+            last_time = parse_timestamp(cursor_value) if cursor_value else None
             params = {}
 
             if last_time:
-                after_time = last_time - timedelta(
-                    minutes=OVERLAP_MINUTES
-                )
+                # The API is exclusive and uses whole seconds. Ask for
+                # the previous second to include the cursor's second.
+                after_time = last_time.replace(microsecond=0) - timedelta(
+                    seconds=CURSOR_OVERLAP_SECONDS)
                 params["afterDate"] = after_time.strftime(
                     "%Y-%m-%dT%H:%M:%S+0000"
                 )
@@ -602,27 +658,52 @@ def main():
             )
             response.raise_for_status()
             events = response.json()
+            if not isinstance(events, list):
+                raise ValueError("Turf feed did not return an event list")
 
             takeover_events = 0
             zone_events = 0
             ignored_events = 0
             newest_time = last_time
+            boundary = set()
+            boundary_changed = False
+            legacy_cursor = last_time is not None
+            if last_time and events:
+                marker = get_state(cur, BOUNDARY_KEY)
+                if marker:
+                    marker_cursor, keys = json.loads(marker)
+                    if marker_cursor == cursor_value:
+                        legacy_cursor = False
+                        boundary = {tuple(key) for key in keys}
 
-            # The feed is normally newest-first. Processing oldest-first
-            # ensures a later takeover cannot be overwritten by an older
-            # zone-created event inside the overlap window.
-            events.sort(key=parse_event_time)
-
-            for event in events:
-                event_type = event.get("type")
-
-                if event_type not in ("takeover", "zone"):
+            # Oldest first, and create zones before handling a takeover
+            # at the same time. Reverse the feed for other timestamp ties.
+            ordered_events = sorted(
+                ((parse_event_time(event), event.get("type") != "zone", event)
+                 for event in reversed(events)
+                 if event.get("type") in ("takeover", "zone")),
+                key=lambda item: item[:2],
+            )
+            ignored_events += len(events) - len(ordered_events)
+            for event_time, is_takeover, event in ordered_events:
+                if last_time and event_time < last_time:
                     ignored_events += 1
                     continue
 
+                key = boundary_event_key(event)
+                if event_time == newest_time and key in boundary:
+                    ignored_events += 1
+                    continue
+                if legacy_cursor and event_time == last_time:
+                    if already_applied_at_legacy_cursor(cur, key, event_time):
+                        boundary.add(key)
+                        boundary_changed = True
+                        ignored_events += 1
+                        continue
+
                 upsert_zone(cur, event)
 
-                if event_type == "takeover":
+                if is_takeover:
                     takeover_events += 1
                     record_recent_player_take(cur, event)
                     record_taken_player(cur, event)
@@ -631,15 +712,23 @@ def main():
                 else:
                     zone_events += 1
 
-                event_time = parse_event_time(event)
                 if newest_time is None or event_time > newest_time:
                     newest_time = event_time
+                    boundary.clear()
+                boundary.add(key)
+                boundary_changed = True
 
-            if newest_time:
-                save_last_feed_time(
-                    cur,
-                    newest_time.isoformat(),
-                )
+            if boundary_changed:
+                # The round worker may reset the cursor during a fetch.
+                # Lock after the zone writes, in the round worker's order.
+                if get_state(cur, CURSOR_KEY, lock=True) != cursor_value:
+                    raise RuntimeError("Takeover cursor changed during polling")
+                if newest_time != last_time:
+                    value = newest_time.isoformat()
+                    save_state(cur, CURSOR_KEY, value, insert_only=cursor_value is None)
+                else:
+                    value = cursor_value
+                save_state(cur, BOUNDARY_KEY, json.dumps([value, sorted(boundary)]))
 
     print(
         f"Feed: {takeover_events} takeover, "
@@ -650,11 +739,39 @@ def main():
     )
 
 
-if __name__ == "__main__":
+def retry_after_seconds(response):
+    value = response.headers.get("Retry-After", "").strip()
+    if value.isascii() and value.isdecimal():
+        return int(value)
+    if value:
+        try:
+            retry_at = parsedate_to_datetime(value)
+            return max(0, (retry_at - datetime.now(timezone.utc)).total_seconds())
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return 0
+
+
+def run_forever():
+    failures = 0
     while True:
         try:
             main()
         except Exception as exc:
-            record_error(get_connection, "takeover-worker", exc)
+            failures = min(failures + 1, 10)
+            response = exc.response if isinstance(exc, httpx.HTTPStatusError) else None
+            status = response.status_code if response is not None else None
+            base = max(POLL_INTERVAL_SECONDS, 30) if status == 429 else POLL_INTERVAL_SECONDS
+            delay = min(max(BACKOFF_MAX_SECONDS, base), base * 2 ** failures)
+            if status == 429:
+                delay = max(delay, retry_after_seconds(response))
+            record_error(get_connection, "takeover-worker", exc, status_code=status)
+        else:
+            failures = 0
+            delay = POLL_INTERVAL_SECONDS
 
-        time.sleep(POLL_INTERVAL_SECONDS)
+        time.sleep(delay)
+
+
+if __name__ == "__main__":
+    run_forever()
