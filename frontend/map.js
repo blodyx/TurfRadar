@@ -4,7 +4,8 @@
     const API_URL = "/turfradar/api/radar";
     const EXPLORE_API_URL = "/turfradar/api/map/explore";
     const GHOST_TRAIL_API_URL = "/turfradar/api/radar/assist-trail";
-    const REFRESH_MS = 30000;
+    const RADAR_REFRESH_MS = 10_000;
+    const EXPLORE_BACKGROUND_REFRESH_MS = 30_000;
     const EXPLORE_DEBOUNCE_MS = 350;
     const MAP_TARGET_KEY = "turfradar-map-target";
     const MAP_MODE_KEY = "turfradar-map-mode";
@@ -20,8 +21,6 @@
     const modeElement = document.getElementById("map-mode");
     const ageElement = document.getElementById("map-position-age");
     const updatedElement = document.getElementById("map-updated");
-    const nearestElement = document.getElementById("nearest-outside");
-    const nearestListElement = document.getElementById("nearest-outside-list");
     const exploreSummaryElement = document.getElementById("explore-summary");
     const exploreSummaryTextElement = document.getElementById("explore-summary-text");
     const selectedTargetElement = document.getElementById("selected-target");
@@ -391,6 +390,7 @@
         clearGhostTrail();
         setMapMode("radar");
         manualNavigationUntil = 0;
+        loadRadar(false);
         if (!fitRadarToSearchArea(latestRadarData, true)) {
             showNotice("Din senaste position är inte tillgänglig ännu.", "info");
         }
@@ -418,6 +418,7 @@
         assist: true,
         untaken: true,
         ftt: true,
+        diverse: false,
         newArea: true,
         newRegion: true,
         newCountry: true,
@@ -425,6 +426,7 @@
     const EXPLORE_DEFAULT_FILTERS = {
         untaken: true,
         ftt: true,
+        diverse: false,
         newArea: true,
         newRegion: true,
         newCountry: true,
@@ -461,6 +463,7 @@
                 ["assist", "Assist"],
                 ["untaken", "Otagna zoner"],
                 ["ftt", "FTT"],
+                ["diverse", "Diverse"],
                 ["newArea", "Ny kommun"],
                 ["newRegion", "Ny region"],
                 ["newCountry", "Nytt land"],
@@ -470,6 +473,7 @@
                 ["assist", "Assist"],
                 ["untaken", "Otagna zoner"],
                 ["ftt", "FTT"],
+                ["diverse", "Diverse"],
                 ["newArea", "Ny kommun"],
                 ["newRegion", "Ny region"],
                 ["newCountry", "Nytt land"],
@@ -486,7 +490,15 @@
                 next[key] = input.checked;
                 saveViewFilters(currentMode, next);
                 renderMapFilterControls();
-                if (currentMode === "explore") {
+                if (key === "diverse") {
+                    if (currentMode === "explore") {
+                        if (latestExploreData) renderExploreData(latestExploreData);
+                        requestExplore();
+                    } else {
+                        if (latestRadarData) renderMarkers(latestRadarData);
+                        loadRadar(false);
+                    }
+                } else if (currentMode === "explore") {
                     if (latestExploreData) renderExploreData(latestExploreData);
                 } else if (latestRadarData) {
                     renderMarkers(latestRadarData);
@@ -549,6 +561,7 @@
             assist: "A",
             untaken: "Z",
             ftt: "F",
+            diverse: "D",
             area: "K",
             region: "R",
             country: "L",
@@ -570,7 +583,8 @@
     function mergedZoneMarkers(data) {
         const zones = new Map();
         function addZone(zone, category) {
-            if (!zone || !validCoordinate(zone) || !inSearchArea(zone, data)) return;
+            if (!zone || !validCoordinate(zone)
+                || (category !== "D" && !inSearchArea(zone, data))) return;
             const id = String(zone.id || zone.zoneId);
             if (!zones.has(id)) {
                 zones.set(id, {
@@ -580,12 +594,21 @@
                     longitude: Number(zone.longitude),
                     distanceM: zone.distanceM ?? zone.distance_m,
                     badges: new Set(),
+                    hasLocalResult: false,
                     isFttCandidate: Boolean(zone.is_ftt_candidate || zone.isFttCandidate),
                 });
             }
             const marker = zones.get(id);
+            if (category !== "D") marker.hasLocalResult = true;
             marker.badges.add(category);
-            if (category === "UT") {
+            if (category === "D") {
+                if (zone.is_untaken) marker.badges.add("Otagen zon");
+                if (zone.area_name && !zone.area_taken) marker.badges.add("Ny kommun");
+                if (zone.region_name && !zone.region_taken) marker.badges.add("Ny region");
+                if (zone.effective_country && !zone.country_taken) marker.badges.add("Nytt land");
+            }
+            if (category === "UT" || zone.diverse_ut) {
+                marker.badges.add("UT");
                 marker.ownerName = zone.current_owner_name || String(zone.current_owner_id ?? "Okänd turfare");
             }
             if (zone.is_ftt_candidate || zone.isFttCandidate) {
@@ -603,43 +626,33 @@
             id: zone.id,
         }, "Otagen zon"));
 
-        if (data.nearest) {
-            const categories = [
-                ["untakenZone", "Otagen zon"],
-                ["ftt", "FTT"],
-                ["newArea", "Ny kommun"],
-                ["newRegion", "Ny region"],
-                ["newCountry", "Nytt land"],
-            ];
-            categories.forEach(([key, badge]) => {
-                const zone = data.nearest[key];
-                if (zone) addZone({
-                    ...zone,
-                    id: zone.zoneId,
-                    name: zone.name,
-                }, badge);
-            });
+        if (loadViewFilters("radar").diverse) {
+            (data.diverseZones || []).forEach(zone => addZone(zone, "D"));
         }
         return Array.from(zones.values());
     }
 
     function activeRadarCategory(marker, filters) {
+        if (marker.hasLocalResult === false) return filters.diverse ? "diverse" : null;
         if (marker.badges.has("FTT") && filters.ftt) return "ftt";
         if (marker.badges.has("UT") && filters.unique) return "ut";
         if (marker.badges.has("Nytt land") && filters.newCountry) return "country";
         if (marker.badges.has("Ny region") && filters.newRegion) return "region";
         if (marker.badges.has("Ny kommun") && filters.newArea) return "area";
         if (marker.badges.has("Otagen zon") && filters.untaken) return "untaken";
+        if (marker.badges.has("D") && filters.diverse) return "diverse";
         return null;
     }
 
     function activeExploreCategory(properties, filters) {
+        if (properties.diverse && !properties.existingCategory) return filters.diverse ? "diverse" : null;
         if (properties.ftt && filters.ftt) return "ftt";
         if (properties.unique && filters.unique) return "ut";
         if (properties.newCountry && filters.newCountry) return "country";
         if (properties.newRegion && filters.newRegion) return "region";
         if (properties.newArea && filters.newArea) return "area";
         if (properties.untaken && filters.untaken) return "untaken";
+        if (properties.diverse && filters.diverse) return "diverse";
         return null;
     }
 
@@ -666,10 +679,17 @@
         </div>`;
     }
 
+    let radarMarkerSignature = null;
     function renderMarkers(data) {
-        markerLayer.clearLayers();
         const markers = mergedZoneMarkers(data);
         const filters = loadViewFilters("radar");
+        const assists = filters.assist ? (data.assistCandidates || []).filter(
+            player => validCoordinate(player) && inSearchArea(player, data)
+        ) : [];
+        const signature = JSON.stringify([markers.map(marker => [marker, [...marker.badges]]), assists, filters]);
+        if (signature === radarMarkerSignature) return;
+        markerLayer.clearLayers();
+        radarMarkerSignature = signature;
 
         markers.forEach(marker => {
             const category = activeRadarCategory(marker, filters);
@@ -857,46 +877,6 @@
         requestAnimationFrame(step);
     }
 
-    function renderNearestOutside(data) {
-        const nearest = data.nearest;
-        const filters = loadViewFilters("radar");
-        if (!nearest || !data.user.radarNearest) {
-            nearestElement.hidden = true;
-            nearestListElement.replaceChildren();
-            return;
-        }
-
-        const entries = [];
-        const categories = [
-            ["untakenZone", "Otagen zon", "untaken"],
-            ["ftt", "FTT", "ftt"],
-            ["newArea", "Ny kommun", "newArea"],
-            ["newRegion", "Ny region", "newRegion"],
-            ["newCountry", "Nytt land", "newCountry"],
-        ];
-        categories.forEach(([key, label, filterKey]) => {
-            const zone = nearest[key];
-            if (filters[filterKey] && zone && !inSearchArea(zone, data)) {
-                entries.push({ label, name: zone.name, distanceM: zone.distanceM });
-            }
-        });
-        if (filters.assist && nearest.assist && !inSearchArea(nearest.assist, data)) {
-            entries.push({ label: "Assist", name: nearest.assist.name, distanceM: nearest.assist.distanceM });
-        }
-        nearestListElement.replaceChildren();
-        entries.forEach(entry => {
-            const row = document.createElement("div");
-            row.className = "nearest-outside-list-item";
-            const label = document.createElement("strong");
-            label.textContent = `${entry.label}: ${entry.name || ""}`;
-            const distance = document.createElement("span");
-            distance.textContent = formatDistance(entry.distanceM);
-            row.append(label, distance);
-            nearestListElement.appendChild(row);
-        });
-        nearestElement.hidden = entries.length === 0;
-    }
-
     function initialMapView() {
         if (selectedTarget && !(selectedTarget.category === "assist" && currentMode !== "radar")) {
             return {
@@ -1033,8 +1013,9 @@
             if (!category) continue;
             const badges = new Set();
             if (properties.unique) badges.add("UT");
-            if (properties.untaken) badges.add("Otagen zon");
-            if (properties.ftt) badges.add("FTT");
+            if (properties.untaken || (filters.diverse && properties.diverse && properties.diverseUntaken)) badges.add("Otagen zon");
+            if (properties.diverse && filters.diverse) badges.add("D");
+            if (properties.ftt || (filters.diverse && properties.diverse && properties.diverseFtt)) badges.add("FTT");
             if (properties.newArea) badges.add("Ny kommun");
             if (properties.newRegion) badges.add("Ny region");
             if (properties.newCountry) badges.add("Nytt land");
@@ -1088,6 +1069,7 @@
             ["Assist", summary.assists],
             ["Otagna", summary.untaken],
             ["FTT", summary.ftt],
+            ["Diverse", filters.diverse ? summary.diverse : null],
             ["Ny kommun", summary.newAreas],
             ["Ny region", summary.newRegions],
             ["Nytt land", summary.newCountries],
@@ -1100,6 +1082,7 @@
             unique: "UT",
             untaken: "otagna zoner",
             ftt: "FTT-zoner",
+            diverse: "omgångsunika zoner",
             newArea: "nya kommuner",
             newRegion: "nya regioner",
             newCountry: "nya länder",
@@ -1130,6 +1113,7 @@
             south: String(bounds.getSouth()),
             west: String(longitudeForApi(bounds.getWest())),
             north: String(bounds.getNorth()),
+            ...(loadViewFilters("explore").diverse ? { includeDiverse: "true" } : {}),
             east: String(longitudeForApi(bounds.getEast())),
         });
         const controller = new AbortController();
@@ -1207,12 +1191,12 @@
             currentMode === "explore" ? "Utforska" : "Radar";
         renderMapFilterControls();
         mapLegendElement.hidden = false;
-        nearestElement.hidden = currentMode === "explore" || nearestElement.hidden;
         exploreSummaryElement.hidden = currentMode !== "explore";
         returnToRadarButton.hidden = currentMode !== "explore";
         updatedElement.hidden = currentMode === "explore";
         if (currentMode === "explore") {
             markerLayer?.clearLayers();
+            radarMarkerSignature = null;
             if (exploreRequestController) exploreRequestController.abort();
             if (exploreDebounceTimer) clearTimeout(exploreDebounceTimer);
             renderSelectedTarget();
@@ -1225,7 +1209,6 @@
             selectedTargetElement.hidden = true;
             if (latestRadarData) {
                 renderMarkers(latestRadarData);
-                renderNearestOutside(latestRadarData);
             }
         }
         modeElement.textContent = currentMode === "explore" ? "Utforska" : "Radar";
@@ -1243,11 +1226,20 @@
         if (currentMode === "explore") requestExplore();
     }
 
+    let radarPending = false;
+    let queuedRadar = false;
+    let areaSignature = null;
     async function loadRadar(triggerPulse) {
+        if (radarPending) {
+            if (!triggerPulse) queuedRadar = true;
+            return;
+        }
+        radarPending = true;
         mapElement.setAttribute("aria-busy", "true");
         let apiRequestPending = true;
         try {
-            const response = await fetch(API_URL, {
+            const diverse = currentMode === "radar" && loadViewFilters("radar").diverse;
+            const response = await fetch(diverse ? `${API_URL}?includeDiverse=true` : API_URL, {
                 credentials: "same-origin",
                 cache: "no-store",
             });
@@ -1280,31 +1272,27 @@
             ageElement.textContent = `Position ${formatAge(user.positionAgeSeconds)}`;
             updatedElement.textContent = `Senast uppdaterad: ${new Date().toLocaleTimeString("sv-SE")}`;
 
-            renderSearchArea(data, false);
-            renderPlayer(data);
-            latestRadarData = data;
             const nextViewportSignature = radarViewportSignature(data);
-            let radarViewportUpdated = false;
+            const nextAreaSignature = `${currentMode}:${nextViewportSignature}`;
+            if (nextAreaSignature !== areaSignature) {
+                renderSearchArea(data, false);
+                areaSignature = nextAreaSignature;
+            }
+            if (!latestRadarData || user.latitude !== latestRadarData.user.latitude
+                || user.longitude !== latestRadarData.user.longitude) renderPlayer(data);
+            latestRadarData = data;
             if (
                 currentMode === "radar"
                 && nextViewportSignature !== radarViewportSignatureValue
             ) {
-                radarViewportUpdated = fitRadarToSearchArea(data, initialized);
-                radarViewportSignatureValue = nextViewportSignature;
-            }
-            if (
-                currentMode === "radar"
-                && !selectedTarget
-                && selectedGhostPlayerId === null
-                && Date.now() >= manualNavigationUntil
-                && !radarViewportUpdated
-            ) {
-                const latitude = Number(user.latitude);
-                const longitude = Number(user.longitude);
-                if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+                if (fitRadarToSearchArea(data, initialized)) {
+                    radarViewportSignatureValue = nextViewportSignature;
+                } else if (validCoordinate(user) && !selectedTarget && selectedGhostPlayerId === null
+                           && Date.now() >= manualNavigationUntil) {
                     runProgrammaticMove(() => {
-                        map.panTo([latitude, longitude], { animate: true, duration: 0.6 });
+                        map.panTo([Number(user.latitude), Number(user.longitude)], { animate: initialized });
                     });
+                    radarViewportSignatureValue = nextViewportSignature;
                 }
             }
             if (
@@ -1316,11 +1304,10 @@
             }
             if (currentMode === "radar") {
                 renderMarkers(data);
-                renderNearestOutside(data);
             }
 
             const positionSignature = `${user.positionUpdatedAt || ""}:${user.latitude}:${user.longitude}`;
-            if (triggerPulse && initialized && lastPositionSignature !== positionSignature) {
+            if (currentMode === "radar" && triggerPulse && initialized && lastPositionSignature !== positionSignature) {
                 pulseSearchArea(data);
             }
             lastPositionSignature = positionSignature;
@@ -1339,6 +1326,12 @@
                     : "Ett okänt fel inträffade när radardata hämtades.";
             }
             showNotice(message, "error");
+        } finally {
+            radarPending = false;
+            if (queuedRadar) {
+                queuedRadar = false;
+                loadRadar(false);
+            }
         }
     }
 
@@ -1355,6 +1348,19 @@
             if (currentMode === "explore") scheduleExploreSearch();
         }
     });
+    document.getElementById("nearest-outside")?.remove();
+    const diverseStyle = document.createElement("style");
+    diverseStyle.textContent = ".radar-marker.diverse,.legend-dot.diverse{background:#f49bd5;color:#23121f}";
+    document.head.append(diverseStyle);
+    const legend = mapLegendElement.querySelector(".legend-grid");
+    if (legend) {
+        const item = document.createElement("span");
+        const symbol = document.createElement("i");
+        symbol.className = "legend-dot diverse";
+        symbol.textContent = "D";
+        item.append(symbol, "Diverse (omgångsunik zon)");
+        legend.insertBefore(item, legend.querySelector(".legend-dot.area")?.parentElement || null);
+    }
     ensureMap();
     mapElement.addEventListener("click", event => {
         if (!(event.target instanceof Element)) return;
@@ -1401,10 +1407,13 @@
         loadGhostTrail(selectedTarget.turfId, selectedTarget.name);
     }
     setInterval(() => {
+        if (!document.hidden && currentMode === "radar") loadRadar(true);
+    }, RADAR_REFRESH_MS);
+    setInterval(() => {
         if (document.hidden) return;
-        loadRadar(true);
+        if (currentMode === "explore") loadRadar(true);
         if (selectedGhostPlayerId && !ghostTrailRequestController) {
             loadGhostTrail(selectedGhostPlayerId, selectedGhostPlayerName, true);
         }
-    }, REFRESH_MS);
+    }, EXPLORE_BACKGROUND_REFRESH_MS);
 })();

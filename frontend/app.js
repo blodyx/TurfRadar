@@ -198,6 +198,7 @@ const DEFAULT_LIST_FILTERS = {
     assist: true,
     untaken: true,
     ftt: true,
+    diverse: false,
     newArea: false,
     newRegion: false,
     newCountry: false,
@@ -447,6 +448,30 @@ function renderUntakenZones(zones, enabled) {
     }
 }
 
+function renderDiverseZones(zones) {
+    const section = elements["untaken-zones"];
+    append(section, "h2", "settings-label", "Diverse – omgångsunika zoner");
+    if (!zones.length) {
+        append(section, "div", "card empty", "Inga omgångsunika zoner hittades i sökområdet.");
+        return;
+    }
+    const card = append(section, "article", "card player-card", "");
+    for (const zone of zones) {
+        const row = append(card, "div", "zone-row", "");
+        row.dataset.zoneId = String(zone.id);
+        if (!document.getElementById(`zone-${zone.id}`)) row.id = `zone-${zone.id}`;
+        const name = append(row, "div", "zone-name", zone.name);
+        const tags = ["D", zone.is_untaken && "Z", zone.is_ftt_candidate && "FTT"].filter(Boolean);
+        append(name, "small", "zone-scopes", tags.join(" · "));
+        append(row, "div", "distance", formatDistance(zone.distance_m));
+        appendMapAction(row, {
+            objectType: "zone", zoneId: zone.id, name: zone.name, category: "diverse",
+            latitude: zone.latitude, longitude: zone.longitude, distanceM: zone.distance_m,
+            properties: { diverse: true, untaken: zone.is_untaken, ftt: zone.is_ftt_candidate },
+        });
+    }
+}
+
 function renderGeographyZones(zones, filters) {
     const section = elements["untaken-zones"];
     const categories = [
@@ -681,12 +706,15 @@ async function loadRadar() {
     elements["refresh-now"].disabled = true;
 
     try {
-        const data = await requestJson(`${API_BASE}/radar`);
+        const includeDiverse = Boolean(loadListFilters().diverse);
+        const query = includeDiverse ? "?includeDiverse=true" : "";
+        const data = await requestJson(`${API_BASE}/radar${query}`);
         const zones = data.zones || [];
         const untakenZones = data.untakenZones || [];
         const assistCandidates = data.assistCandidates || [];
         const nearest = data.nearest || null;
         const listFilters = loadListFilters();
+        if (Boolean(listFilters.diverse) !== includeDiverse) return;
         const uniquePlayersEnabled = Boolean(listFilters.unique);
         const untakenZonesEnabled = Boolean(listFilters.untaken || listFilters.ftt);
         const assistsEnabled = Boolean(listFilters.assist);
@@ -708,6 +736,9 @@ async function loadRadar() {
         );
         renderRadarResults(zones, uniquePlayersEnabled);
         renderUntakenZones(filteredUntakenZones, untakenZonesEnabled);
+        if (listFilters.diverse) {
+            renderDiverseZones(data.diverseZones || []);
+        }
         renderGeographyZones(
             [
                 ...zones,
@@ -947,6 +978,16 @@ async function initialize() {
     );
     oldPanel.replaceWith(tools);
     cacheElements();
+    const ftt = document.querySelector('[data-list-filter="ftt"]')?.closest("label");
+    if (ftt) {
+        const label = document.createElement("label");
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.dataset.listFilter = "diverse";
+        label.append(input);
+        append(label, "span", "", "Diverse");
+        ftt.after(label);
+    }
     bindEvents();
 
     if (

@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 
 import httpx
@@ -971,12 +972,21 @@ def claim_auth(
 # Radar
 # ---------------------------------------------------------------------------
 
+# Only the server-owned fragments below are interpolated into SQL.
+ROUND_START_SQL = """
+    (SELECT NULLIF(value, '')::timestamptz FROM system_state WHERE key = 'current_round_start')
+"""
+ROUND_UNIQUE_SQL = """
+    round_info.started_at IS NOT NULL
+    AND (history.zone_id IS NULL OR history.last_taken_at < round_info.started_at)
+"""
+
 @app.get("/api/radar")
-def radar(request: Request):
-    return _radar_response(request)
+def radar(request: Request, includeDiverse: bool = False):
+    return _radar_response(request, include_diverse=includeDiverse)
 
 
-def _radar_response(request: Request, *, include_nearest=False):
+def _radar_response(request: Request, *, include_nearest=False, include_diverse=False):
     current_user = get_current_user(request)
 
     with get_connection() as conn:
@@ -1115,9 +1125,68 @@ def _radar_response(request: Request, *, include_nearest=False):
                 zones = cur.fetchall()
 
             untaken_zones = []
-            if not include_nearest and user["radar_untaken_zones"]:
-                cur.execute(
-                    f"""
+            diverse_zones = []
+            search_area = _build_auto_search_area(user)
+            if not include_nearest and (user["radar_untaken_zones"] or include_diverse):
+                zone_params = (user["id"],)
+                zone_projection = ""
+                if include_diverse:
+                    geometry = json.dumps(search_area) if search_area else None
+                    # The polygon is computed on a sphere. Leave room for the
+                    # spheroid distance prefilter, then use the exact polygon.
+                    zone_params = (geometry, user["id"], AUTO_RADIUS_M * 1.01, user["radar_untaken_zones"])
+                    zone_projection = f"""
+                        n.is_untaken, n.category,
+                        CASE WHEN n.category = 'diverse' THEN EXISTS (
+                            SELECT 1 FROM users owner_scope
+                            WHERE owner_scope.id = n.user_id
+                              AND owner_scope.radar_unique_players
+                              AND z.current_owner_id IS NOT NULL
+                              AND z.current_owner_id <> owner_scope.turf_user_id
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM user_taken_players t
+                                  WHERE t.user_id = n.user_id AND t.opponent_turf_id = z.current_owner_id
+                              )
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM turfa_taken_players t
+                                  WHERE t.user_id = n.user_id AND (
+                                      t.opponent_turf_id = z.current_owner_id OR (
+                                          t.opponent_turf_id IS NULL
+                                          AND t.opponent_name_normalized = LOWER(z.current_owner_name)
+                                      )
+                                  )
+                              )
+                        ) ELSE FALSE END AS diverse_ut,
+                    """
+                    zone_selection = f"""
+                    WITH selected_user AS MATERIALIZED (
+                        SELECT id, location, radius_m, ST_GeomFromGeoJSON(%s::text) AS area
+                        FROM users WHERE id = %s
+                    ), round_info AS MATERIALIZED (
+                        SELECT {ROUND_START_SQL} AS started_at
+                    ), candidates AS MATERIALIZED (
+                        SELECT z.id, u.id AS user_id,
+                               ROUND(ST_Distance(z.location, u.location))::INTEGER AS distance_m,
+                               history.zone_id IS NULL AS is_untaken,
+                               ST_DWithin(z.location, u.location, u.radius_m) AS in_radius,
+                               COALESCE(({ROUND_UNIQUE_SQL}) AND (
+                                   u.area IS NULL OR ST_Covers(u.area, z.location::geometry)
+                               ), FALSE) AS diverse
+                        FROM selected_user u
+                        JOIN zones z ON ST_DWithin(z.location, u.location,
+                            CASE WHEN u.area IS NULL THEN u.radius_m ELSE GREATEST(u.radius_m, %s) END)
+                        CROSS JOIN round_info
+                        LEFT JOIN user_taken_zones history ON history.user_id = u.id AND history.zone_id = z.id
+                    ), nearest_untaken AS MATERIALIZED (
+                        (SELECT *, 'untaken' AS category FROM candidates
+                         WHERE %s AND is_untaken AND in_radius ORDER BY distance_m, id LIMIT 50)
+                        UNION ALL
+                        (SELECT *, 'diverse' AS category FROM candidates
+                         WHERE diverse ORDER BY distance_m, id LIMIT 50)
+                    ),
+                    """
+                else:
+                    zone_selection = """
                     WITH nearest_untaken AS MATERIALIZED (
                         SELECT z.id, u.id AS user_id,
                                ROUND(ST_Distance(z.location, u.location))::INTEGER AS distance_m
@@ -1133,6 +1202,10 @@ def _radar_response(request: Request, *, include_nearest=False):
                         ORDER BY distance_m, z.id
                         LIMIT 50
                     ),
+                    """
+                cur.execute(
+                    f"""
+                    {zone_selection}
                     taken_areas AS MATERIALIZED (
                         SELECT DISTINCT taken_zone.area_id
                         FROM user_taken_zones utz
@@ -1168,15 +1241,23 @@ def _radar_response(request: Request, *, include_nearest=False):
                         ) AS country_taken,
                         z.current_owner_id,
                         z.current_owner_name,
+                        {zone_projection}
                         n.distance_m
                     FROM nearest_untaken n
                     JOIN zones z ON z.id = n.id
                     ORDER BY n.distance_m, n.id
                     """,
-                    (user["id"],),
+                    zone_params,
                 )
 
-                untaken_zones = cur.fetchall()
+                for row in cur.fetchall():
+                    if not include_diverse:
+                        untaken_zones.append(row)
+                    elif row["category"] == "untaken":
+                        untaken_zones.append({key: value for key, value in row.items()
+                                              if key not in {"category", "is_untaken", "diverse_ut"}})
+                    else:
+                        diverse_zones.append({key: value for key, value in row.items() if key != "category"})
 
             assist_candidates = []
             if not include_nearest and user["radar_assists"] and user["radar_enabled"]:
@@ -1472,7 +1553,7 @@ def _radar_response(request: Request, *, include_nearest=False):
             "assistCandidates": len(assist_candidates),
         },
 
-        "searchArea": _build_auto_search_area(user),
+        "searchArea": search_area,
 
         "zones": zones[:20],
         "untakenZones": untaken_zones,
@@ -1488,6 +1569,8 @@ def _radar_response(request: Request, *, include_nearest=False):
             for row in assist_candidates
         ],
     }
+    if include_diverse:
+        response["diverseZones"] = diverse_zones
     if nearest is not None:
         response["nearest"] = nearest
     return response
@@ -1626,6 +1709,7 @@ def explore_map(
     west: float,
     north: float,
     east: float,
+    includeDiverse: bool = False,
 ):
     current_user = get_current_user(request)
     center_latitude, center_longitude = _validate_explore_bounds(
@@ -1657,6 +1741,13 @@ def explore_map(
         "newRegion": EXPLORE_ZONE_CATEGORY_CAP,
         "newCountry": EXPLORE_ZONE_CATEGORY_CAP,
     }
+    if includeDiverse:
+        zone_category_caps["diverse"] = EXPLORE_ZONE_CATEGORY_CAP
+    diverse_predicate = f"COALESCE(({ROUND_UNIQUE_SQL}), FALSE)" if includeDiverse else "FALSE"
+    diverse_join = f"""
+        CROSS JOIN (SELECT {ROUND_START_SQL} AS started_at) round_info
+        LEFT JOIN user_taken_zones history ON history.user_id = u.id AND history.zone_id = z.id
+    """ if includeDiverse else ""
     player_category_caps = {
         "assist": EXPLORE_PLAYER_CATEGORY_CAP,
     }
@@ -1697,6 +1788,7 @@ def explore_map(
                 user["radar_unique_players"]
                 or user["radar_untaken_zones"]
                 or user["radar_nearest"]
+                or includeDiverse
             ):
                 zone_query = f"""
                     WITH selected_user AS MATERIALIZED (
@@ -1798,6 +1890,8 @@ def explore_map(
                                       AND utc.country = {EFFECTIVE_COUNTRY_SQL}
                                 )
                             ) AS new_country,
+                            {diverse_predicate} AS diverse,
+                            {"history.zone_id IS NULL" if includeDiverse else "FALSE"} AS diverse_untaken,
                             ST_Distance(
                                 z.location,
                                 ST_SetSRID(
@@ -1807,8 +1901,11 @@ def explore_map(
                             ) AS center_distance_m
                         FROM zones z
                         CROSS JOIN selected_user u
+                        {diverse_join}
                         WHERE {zone_bbox}
                           AND (
+                              {diverse_predicate}
+                              OR
                               (
                                   u.radar_unique_players
                                   AND z.current_owner_id IS NOT NULL
@@ -1895,6 +1992,7 @@ def explore_map(
                                 ('unique', zd.unique_owner),
                                 ('untaken', zd.untaken),
                                 ('ftt', zd.ftt),
+                                ('diverse', zd.diverse),
                                 ('newArea', zd.new_area),
                                 ('newRegion', zd.new_region),
                                 ('newCountry', zd.new_country)
@@ -1959,6 +2057,13 @@ def explore_map(
                     feature["properties"]["unique"] |= bool(row["unique_owner"])
                     feature["properties"]["untaken"] |= bool(row["untaken"])
                     feature["properties"]["ftt"] |= bool(row["ftt"])
+                    if includeDiverse:
+                        feature["properties"]["diverse"] = bool(row["diverse"])
+                        if category != "diverse":
+                            feature["properties"]["existingCategory"] = True
+                        # D adds badges, never extra results to an existing category.
+                        feature["properties"]["diverseFtt"] = bool(row["is_ftt_candidate"])
+                        feature["properties"]["diverseUntaken"] = bool(row["diverse_untaken"])
                     feature["properties"]["newArea"] |= bool(row["new_area"])
                     feature["properties"]["newRegion"] |= bool(row["new_region"])
                     feature["properties"]["newCountry"] |= bool(row["new_country"])
@@ -2081,6 +2186,7 @@ def explore_map(
             "assists": player_counts["assist"],
             "untaken": zone_counts["untaken"],
             "ftt": zone_counts["ftt"],
+            **({"diverse": zone_counts["diverse"]} if includeDiverse else {}),
             "newAreas": zone_counts["newArea"],
             "newRegions": zone_counts["newRegion"],
             "newCountries": zone_counts["newCountry"],
